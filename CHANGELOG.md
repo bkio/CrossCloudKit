@@ -37,6 +37,12 @@ Entries below are listed under the next version, which is `<push date>.79` if no
   `TakeBackupThenRestore_WithTableNamePrefix_ShouldOnlyTouchOwnTablesAndStoreLogicalNames`.
   Behaviour note: `GetTableNamesAsync` of an unprefixed service now also hides the system tables of other prefixes.
 
+### Documented
+- **`FileServiceBasic` root directory.** The constructor already takes `basePath` (since it was introduced); everything (buckets, `.metadata`,
+  `.tokens`) is stored under `{basePath}/CrossCloudKit.File.Basic/`, and the system temp directory (`$TMPDIR`) is used only when `basePath` is null.
+  No API change: the parameter is now documented and covered by `CustomBasePath_ShouldStoreEverythingUnderItAndNothingUnderTemp`.
+  Consumers that want a fixed location must pass `basePath` (ReflectiveForms' `RfBuilder` passes none).
+
 ### Fixed
 - **Date-looking strings no longer come back as culture-formatted strings.** A string written as `"2026-01-09T10:00:00.0000000Z"` was parsed with
   Newtonsoft's default `DateParseHandling.DateTime` on read, became a Date token and then rendered as `"01/09/2026 10:00:00"`, so every unchanged row

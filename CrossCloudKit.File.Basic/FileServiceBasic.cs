@@ -32,6 +32,17 @@ public class FileServiceBasic : IFileService, IAsyncDisposable
     private const string DownloadTokensSubSubfolder = ".download";
     private const string MetadataSubfolder = ".metadata";
 
+    /// <summary>
+    /// Creates a file service that stores buckets, metadata and signed-URL tokens on the local file system.
+    /// </summary>
+    /// <param name="memoryService">Optional; enables cross-process locking and file notifications.</param>
+    /// <param name="pubSubService">Optional; enables file notifications.</param>
+    /// <param name="basePath">
+    /// Root directory. Everything (buckets, <c>.metadata</c>, <c>.tokens</c>) is stored under
+    /// <c>{basePath}/CrossCloudKit.File.Basic/</c>. When null, the system temp directory
+    /// (<see cref="Path.GetTempPath"/>, i.e. <c>$TMPDIR</c> on Linux) is used, which is only suitable for tests and development;
+    /// pass an explicit directory for anything that must survive a temp cleanup.
+    /// </param>
     public FileServiceBasic(
         IMemoryService? memoryService = null,
         IPubSubService? pubSubService = null,

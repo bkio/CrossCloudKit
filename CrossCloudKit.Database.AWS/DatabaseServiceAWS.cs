@@ -338,7 +338,14 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                 return OperationResult<Table>.Failure("Table not found or unauthorized.", HttpStatusCode.NotFound);
 
             // Table already exists and is active, build and return it
-            var existingTableBuilder = new TableBuilder(_dynamoDbClient, GetTableName(tableName, keyName));
+            // isEmptyStringValueEnabled: otherwise the SDK silently drops attributes whose value is "".
+            var existingTableBuilder = new TableBuilder(
+                _dynamoDbClient,
+                GetTableName(tableName, keyName),
+                // V1 is what the two-argument TableBuilder constructor uses (the SDK's internal default conversion schema).
+                DynamoDBEntryConversion.V1,
+                isEmptyStringValueEnabled: true,
+                metadataCachingMode: null);
 
             // Determine the existing key type from the table description
             if (keyValue != null)
@@ -1345,7 +1352,8 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
             {
                 AddKeyToJson(item, key.Name, key.Value);
             }
-            NullEmptyStrings(item); // Edge case resolve: Dynamodb ignores attributes with empty strings
+            // Empty strings are stored and returned as "" (DynamoDB has accepted them for non-key attributes since 2020);
+            // the Table is built with isEmptyStringValueEnabled so the document model does not drop them either.
 
             var itemAsDocument = Document.FromJson(item.ToString());
 
@@ -2251,28 +2259,6 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         catch
         {
             return string.Compare(token.ToString(), primitive.ToString(), StringComparison.Ordinal);
-        }
-    }
-
-    private static void NullEmptyStrings(JToken token)
-    {
-        if (token.Type == JTokenType.Object)
-        {
-            foreach (var prop in token.Children<JProperty>())
-            {
-                NullEmptyStrings(prop.Value);
-            }
-        }
-        else if (token.Type == JTokenType.Array)
-        {
-            foreach (var child in token.Children())
-            {
-                NullEmptyStrings(child);
-            }
-        }
-        else if (token.Type == JTokenType.String && token.ToString() == "")
-        {
-            token.Replace(JValue.CreateNull());
         }
     }
 

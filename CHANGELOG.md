@@ -38,6 +38,13 @@ Entries below are listed under the next version, which is `<push date>.79` if no
   Behaviour note: `GetTableNamesAsync` of an unprefixed service now also hides the system tables of other prefixes.
 
 ### Fixed
+- **DatabaseServiceAWS: empty strings (`""`).** Writing an item that contained `""` failed (`Collection was modified; enumeration operation may not
+  execute`, a bug in the `NullEmptyStrings` helper, which has been removed), and where it did not fail the value was nulled or dropped. DynamoDB has
+  accepted empty strings for non-key attributes since 2020, so `""` is now stored and read back as `""`, like every other provider; tables are built with
+  `isEmptyStringValueEnabled` so the SDK's document model does not drop them either. Test: `PutAndUpdateItem_WithEmptyStrings_ShouldRoundTripEmptyStrings`
+  (top level, nested object, array; Put + Update + Get; all providers). Rows written earlier with a nulled `""` stay null.
+- **Behaviour change, all providers: an empty-string key is rejected with `400 BadRequest`** (DynamoDB cannot store it; it used to fail with a 500, and
+  Basic/GC/Mongo accepted it). Test: `Operations_WithEmptyStringKey_ShouldReturnBadRequest`.
 - **MemoryServiceBasic: writers could hang forever after a handful of operations.**
   `MemoryServiceBasic` held a thread-affine, named OS mutex across `await PublishChangeNotificationAsync`. With a
   pub/sub service attached (`new MemoryServiceBasic(pubSubService)`) and a subscriber whose handler yields, the

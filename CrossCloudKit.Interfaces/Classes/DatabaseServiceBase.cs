@@ -52,6 +52,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(key, out var keyError))
+            return OperationResult<bool>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await ItemExistsCoreAsync(tableName, key, conditions, cancellationToken);
     }
@@ -72,6 +74,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(key, out var keyError))
+            return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await GetItemCoreAsync(tableName, key, attributesToRetrieve, cancellationToken);
     }
@@ -92,6 +96,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(keys, out var keyError))
+            return OperationResult<IReadOnlyList<JObject>>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexesAsync(tableName, keys, cancellationToken);
         return await GetItemsCoreAsync(tableName, keys, attributesToRetrieve, cancellationToken);
     }
@@ -114,6 +120,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(key, out var keyError))
+            return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await PutItemCoreAsync(tableName, key, item, returnBehavior, overwriteIfExists, cancellationToken);
     }
@@ -138,6 +146,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(key, out var keyError))
+            return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await UpdateItemCoreAsync(tableName, key, updateData, returnBehavior, conditions, cancellationToken);
     }
@@ -161,6 +171,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(key, out var keyError))
+            return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await DeleteItemCoreAsync(tableName, key, returnBehavior, conditions, cancellationToken);
     }
@@ -185,6 +197,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(key, out var keyError))
+            return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await AddElementsToArrayCoreAsync(tableName, key, arrayAttributeName, elementsToAdd, returnBehavior, conditions, false, cancellationToken);
     }
@@ -212,6 +226,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(key, out var keyError))
+            return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await RemoveElementsFromArrayCoreAsync(tableName, key, arrayAttributeName, elementsToRemove, returnBehavior, conditions, cancellationToken);
     }
@@ -237,6 +253,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
+        if (!IsKeyValid(key, out var keyError))
+            return OperationResult<double>.Failure(keyError, HttpStatusCode.BadRequest);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await IncrementAttributeCoreAsync(tableName, key, numericAttributeName, incrementValue, conditions, cancellationToken);
     }
@@ -383,6 +401,29 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     }
 
     private void LockTableNamePrefix() => _tableNamePrefixLocked = true;
+
+    /// <summary>
+    /// An empty string cannot be a key value on every provider (DynamoDB rejects it), so all providers reject it
+    /// the same way, before touching storage.
+    /// </summary>
+    private static bool IsKeyValid(DbKey key, out string error)
+    {
+        if (key.Value.Kind == PrimitiveKind.String && key.Value.AsString.Length == 0)
+        {
+            error = $"The value of the key '{key.Name}' cannot be an empty string.";
+            return false;
+        }
+        error = "";
+        return true;
+    }
+    private static bool IsKeyValid(DbKey[] keys, out string error)
+    {
+        foreach (var key in keys)
+            if (!IsKeyValid(key, out error))
+                return false;
+        error = "";
+        return true;
+    }
 
     /// <summary>Logical table name (what callers use) to physical table name (what the provider stores).</summary>
     internal string ToPhysicalTableName(string tableName)

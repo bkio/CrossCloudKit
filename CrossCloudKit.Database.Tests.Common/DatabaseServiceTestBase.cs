@@ -1551,6 +1551,83 @@ public abstract class DatabaseServiceTestBase
     }
 
     [RetryFact(3, 5000)]
+    public async Task PutAndUpdateItem_WithEmptyStrings_ShouldRoundTripEmptyStrings()
+    {
+        // Regression: DynamoDB used to return null for "" (and dropped the attribute) while other providers kept "".
+        var service = CreateDatabaseService();
+        var tableName = GetTestTableName();
+        var key = new DbKey("Id", CreateStringKey("empty-strings"));
+
+        try
+        {
+            var put = await service.PutItemAsync(tableName, key, new JObject
+            {
+                ["Empty"] = "",
+                ["Name"] = "x",
+                ["Nested"] = new JObject { ["InnerEmpty"] = "", ["InnerName"] = "y" },
+                ["List"] = new JArray { "", "z" }
+            }, DbReturnItemBehavior.ReturnNewValues);
+            put.IsSuccessful.Should().BeTrue(put.ErrorMessage);
+            put.Data!["Empty"]!.Type.Should().Be(JTokenType.String, "ReturnNewValues must report what was stored");
+            put.Data["Empty"]!.Value<string>().Should().Be("");
+
+            var update = await service.UpdateItemAsync(tableName, key, new JObject { ["UpdatedEmpty"] = "" });
+            update.IsSuccessful.Should().BeTrue(update.ErrorMessage);
+
+            var get = await service.GetItemAsync(tableName, key);
+            get.IsSuccessful.Should().BeTrue(get.ErrorMessage);
+            var item = get.Data!;
+            item["Empty"]!.Type.Should().Be(JTokenType.String);
+            item["Empty"]!.Value<string>().Should().Be("");
+            item["Name"]!.Value<string>().Should().Be("x");
+            item["Nested"]!["InnerEmpty"]!.Type.Should().Be(JTokenType.String);
+            item["Nested"]!["InnerEmpty"]!.Value<string>().Should().Be("");
+            item["Nested"]!["InnerName"]!.Value<string>().Should().Be("y");
+            item["List"]!.Select(t => t.Type).Should().OnlyContain(t => t == JTokenType.String);
+            item["List"]!.Select(t => t.Value<string>()).Should().Equal("", "z");
+            item["UpdatedEmpty"]!.Type.Should().Be(JTokenType.String);
+            item["UpdatedEmpty"]!.Value<string>().Should().Be("");
+        }
+        finally
+        {
+            await CleanupDatabaseAsync(tableName);
+            if (service is IDisposable disposable)
+                disposable.Dispose();
+        }
+    }
+
+    [RetryFact(3, 5000)]
+    public async Task Operations_WithEmptyStringKey_ShouldReturnBadRequest()
+    {
+        // DynamoDB cannot store an empty string as a key; every provider now rejects it the same, clean way.
+        var service = CreateDatabaseService();
+        var tableName = GetTestTableName();
+        var emptyKey = new DbKey("Id", new Primitive(""));
+
+        try
+        {
+            var put = await service.PutItemAsync(tableName, emptyKey, new JObject { ["Name"] = "x" });
+            put.IsSuccessful.Should().BeFalse();
+            put.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+            (await service.UpdateItemAsync(tableName, emptyKey, new JObject { ["Name"] = "x" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await service.GetItemAsync(tableName, emptyKey)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await service.GetItemsAsync(tableName, [emptyKey])).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await service.ItemExistsAsync(tableName, emptyKey)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await service.DeleteItemAsync(tableName, emptyKey)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await service.IncrementAttributeAsync(tableName, emptyKey, "Counter", 1)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await service.AddElementsToArrayAsync(tableName, emptyKey, "Arr", [new Primitive("a")])).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await service.RemoveElementsFromArrayAsync(tableName, emptyKey, "Arr", [new Primitive("a")])).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+        finally
+        {
+            await CleanupDatabaseAsync(tableName);
+            if (service is IDisposable disposable)
+                disposable.Dispose();
+        }
+    }
+
+    [RetryFact(3, 5000)]
     public async Task TableNamePrefix_ShouldIsolateTablesAndSystemRegistry()
     {
         var logicalTable = GetTestTableName();

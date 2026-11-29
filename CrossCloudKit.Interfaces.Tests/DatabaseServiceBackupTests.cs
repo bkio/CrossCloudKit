@@ -48,6 +48,41 @@ public class DatabaseServiceBackupTests : IAsyncDisposable
     }
 
     [RetryFact(3, 5000)]
+    public async Task TakeBackupThenRestore_WithTableNamePrefix_ShouldOnlyTouchOwnTablesAndStoreLogicalNames()
+    {
+        // _databaseService = service A; a sibling service B shares the same storage under another prefix.
+        _databaseService.TableNamePrefix = "bka-";
+        var serviceB = new DatabaseServiceBasic("test-db", _memoryService, _basePath) { TableNamePrefix = "bkb-" };
+        const string table = "Shared";
+        var keyA = new DbKey("Id", new Primitive("a1"));
+        var keyB = new DbKey("Id", new Primitive("b1"));
+
+        (await _databaseService.PutItemAsync(table, keyA, new JObject { ["Name"] = "A-original" })).IsSuccessful.Should().BeTrue();
+        (await serviceB.PutItemAsync(table, keyB, new JObject { ["Name"] = "B-original" })).IsSuccessful.Should().BeTrue();
+
+        await using var backupServiceA = CreateBackupService();
+        var backup = await backupServiceA.TakeBackup();
+        backup.IsSuccessful.Should().BeTrue(backup.ErrorMessage);
+        backup.Data.Should().NotBeNull();
+
+        (await _databaseService.UpdateItemAsync(table, keyA, new JObject { ["Name"] = "A-changed" })).IsSuccessful.Should().BeTrue();
+
+        // Restore with full clean-up: must wipe/restore only A's tables; B's table must survive untouched.
+        var restoreA = await backupServiceA.RestoreBackupAsync(backup.Data!, fullCleanUpBeforeRestoration: true);
+        restoreA.IsSuccessful.Should().BeTrue(restoreA.ErrorMessage);
+        (await _databaseService.GetItemAsync(table, keyA)).Data!["Name"]!.Value<string>().Should().Be("A-original");
+        (await serviceB.GetItemAsync(table, keyB)).Data!["Name"]!.Value<string>().Should().Be("B-original");
+
+        // Backups store LOGICAL table names, so the same backup restores into another prefix's namespace.
+        await using var backupServiceB = new DatabaseServiceBackup(
+            serviceB, _fileService, _backupBucketName, _pubSubService, cronExpression: "0 0 1 1 *", backupRootPath: "backups");
+        var restoreB = await backupServiceB.RestoreBackupAsync(backup.Data!);
+        restoreB.IsSuccessful.Should().BeTrue(restoreB.ErrorMessage);
+        (await serviceB.GetItemAsync(table, keyA)).Data!["Name"]!.Value<string>().Should().Be("A-original");
+        (await _databaseService.GetItemAsync(table, keyA)).Data!["Name"]!.Value<string>().Should().Be("A-original");
+    }
+
+    [RetryFact(3, 5000)]
     public async Task Constructor_WithValidServices_ShouldInitializeSuccessfully()
     {
         // Arrange & Act

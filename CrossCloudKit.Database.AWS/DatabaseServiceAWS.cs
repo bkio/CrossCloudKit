@@ -1188,9 +1188,9 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
             return OperationResult<bool>.Failure("DynamoDB client not initialized", HttpStatusCode.ServiceUnavailable);
         }
 
-        if (tableName == SystemTableName)
+        if (tableName == PrefixedSystemTableName)
         {
-            return await InternalDropKeyTable(SystemTableName, SystemTableKeyName, cancellationToken);
+            return await InternalDropKeyTable(PrefixedSystemTableName, SystemTableKeyName, cancellationToken);
         }
 
         var getKeysResult = await GetTableKeysCoreAsync(tableName, cancellationToken);

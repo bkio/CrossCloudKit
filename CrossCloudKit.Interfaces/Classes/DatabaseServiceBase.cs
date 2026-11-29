@@ -51,6 +51,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await ItemExistsCoreAsync(tableName, key, conditions, cancellationToken);
     }
@@ -70,6 +71,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await GetItemCoreAsync(tableName, key, attributesToRetrieve, cancellationToken);
     }
@@ -89,6 +91,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexesAsync(tableName, keys, cancellationToken);
         return await GetItemsCoreAsync(tableName, keys, attributesToRetrieve, cancellationToken);
     }
@@ -110,6 +113,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await PutItemCoreAsync(tableName, key, item, returnBehavior, overwriteIfExists, cancellationToken);
     }
@@ -133,6 +137,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await UpdateItemCoreAsync(tableName, key, updateData, returnBehavior, conditions, cancellationToken);
     }
@@ -155,6 +160,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await DeleteItemCoreAsync(tableName, key, returnBehavior, conditions, cancellationToken);
     }
@@ -178,6 +184,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await AddElementsToArrayCoreAsync(tableName, key, arrayAttributeName, elementsToAdd, returnBehavior, conditions, false, cancellationToken);
     }
@@ -204,6 +211,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await RemoveElementsFromArrayCoreAsync(tableName, key, arrayAttributeName, elementsToRemove, returnBehavior, conditions, cancellationToken);
     }
@@ -228,6 +236,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
         return await IncrementAttributeCoreAsync(tableName, key, numericAttributeName, incrementValue, conditions, cancellationToken);
     }
@@ -247,6 +256,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
         return await ScanTableCoreAsync(tableName, cancellationToken);
     }
@@ -264,6 +274,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
         return await ScanTablePaginatedCoreAsync(tableName, pageSize, pageToken, cancellationToken);
     }
@@ -282,6 +293,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
         return await ScanTableWithFilterCoreAsync(tableName, filterConditions, cancellationToken);
     }
@@ -301,6 +313,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
         return await ScanTableWithFilterPaginatedCoreAsync(tableName, filterConditions, pageSize, pageToken, cancellationToken);
     }
@@ -317,7 +330,74 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     public async Task<OperationResult<IReadOnlyList<string>>> GetTableNamesAsync(CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
-        return await GetTableNamesCoreAsync(cancellationToken);
+        var own = await GetOwnPhysicalTableNamesAsync(cancellationToken);
+        return !own.IsSuccessful
+            ? own
+            : OperationResult<IReadOnlyList<string>>.Success(own.Data.Select(ToLogicalTableName).ToList());
+    }
+
+    /// <summary>
+    /// The tables that belong to this instance, by physical name: with a <see cref="TableNamePrefix"/> only the tables
+    /// carrying the prefix; system (registry) tables of any prefix are always excluded.
+    /// </summary>
+    internal async Task<OperationResult<IReadOnlyList<string>>> GetOwnPhysicalTableNamesAsync(CancellationToken cancellationToken = default)
+    {
+        LockTableNamePrefix();
+        var result = await GetTableNamesCoreAsync(cancellationToken);
+        if (!result.IsSuccessful) return result;
+
+        var prefix = _tableNamePrefix;
+        IReadOnlyList<string> own = result.Data
+            .Where(name => !name.Contains(SystemTableNamePrefix, StringComparison.Ordinal))
+            .Where(name => prefix == null || name.StartsWith(prefix, StringComparison.Ordinal))
+            .ToList();
+        return OperationResult<IReadOnlyList<string>>.Success(own);
+    }
+
+    private string? _tableNamePrefix;
+    private bool _tableNamePrefixLocked;
+
+    /// <summary>
+    /// Optional prefix applied to the name of every table this instance creates, including its system (registry)
+    /// table, so several applications can share one database / account without their tables mixing.
+    /// Tables are addressed by their logical name everywhere in the API; the prefix is added and removed internally,
+    /// and <see cref="GetTableNamesAsync"/> returns only this instance's tables, without the prefix.
+    /// Default: null (no prefix, the behaviour of earlier versions).
+    /// </summary>
+    /// <remarks>
+    /// Allowed characters: letters, digits, '_', '-' and '.'. Must be set before the first operation
+    /// (e.g. in an object initializer), because changing it later would orphan existing tables.
+    /// A prefix that is itself the start of another instance's prefix (e.g. "a-" and "a-b-") does not isolate them.
+    /// </remarks>
+    public string? TableNamePrefix
+    {
+        get => _tableNamePrefix;
+        set
+        {
+            if (_tableNamePrefixLocked)
+                throw new InvalidOperationException("TableNamePrefix can only be set before the first database operation.");
+            if (!string.IsNullOrEmpty(value) && !value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.'))
+                throw new ArgumentException("TableNamePrefix may only contain letters, digits, '_', '-' and '.'.", nameof(value));
+            _tableNamePrefix = string.IsNullOrEmpty(value) ? null : value;
+        }
+    }
+
+    private void LockTableNamePrefix() => _tableNamePrefixLocked = true;
+
+    /// <summary>Logical table name (what callers use) to physical table name (what the provider stores).</summary>
+    internal string ToPhysicalTableName(string tableName)
+    {
+        LockTableNamePrefix();
+        return _tableNamePrefix == null ? tableName : _tableNamePrefix + tableName;
+    }
+
+    /// <summary>Physical table name to logical table name; names without this instance's prefix are returned unchanged.</summary>
+    internal string ToLogicalTableName(string physicalTableName)
+    {
+        LockTableNamePrefix();
+        return _tableNamePrefix != null && physicalTableName.StartsWith(_tableNamePrefix, StringComparison.Ordinal)
+            ? physicalTableName[_tableNamePrefix.Length..]
+            : physicalTableName;
     }
 
     /// <inheritdoc cref="GetTableNamesAsync"/>
@@ -327,6 +407,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     public async Task<OperationResult<bool>> DropTableAsync(string tableName, CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
         return await DropTableCoreAsync(tableName, cancellationToken);
     }
@@ -370,6 +451,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         CancellationToken cancellationToken = default)
     {
         await EnsureReadyForOperation();
+        tableName = ToPhysicalTableName(tableName);
         return await GetTableKeysCoreAsync(tableName, cancellationToken);
     }
 
@@ -380,10 +462,10 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         var systemKey = new DbKey(SystemTableKeyName, tableName);
 
-        await using var mutex = await CreateEntityMutexAsync(SystemTableName, systemKey, cancellationToken); //System table lock
+        await using var mutex = await CreateEntityMutexAsync(PrefixedSystemTableName, systemKey, cancellationToken); //System table lock
 
         var getResult = await GetItemCoreAsync(
-            SystemTableName,
+            PrefixedSystemTableName,
             systemKey,
             [SystemTableKeysAttributeName],
             cancellationToken);
@@ -399,15 +481,15 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         DbKey key,
         CancellationToken cancellationToken)
     {
-        if (tableName == SystemTableName)
+        if (tableName == PrefixedSystemTableName)
             return OperationResult<bool>.Success(true);
 
         var systemKey = new DbKey(SystemTableKeyName, tableName);
 
-        await using var mutex = await CreateEntityMutexAsync(SystemTableName, systemKey, cancellationToken); //System table lock
+        await using var mutex = await CreateEntityMutexAsync(PrefixedSystemTableName, systemKey, cancellationToken); //System table lock
 
         var addElementResult = await AddElementsToArrayCoreAsync(
-            SystemTableName,
+            PrefixedSystemTableName,
             systemKey,
             SystemTableKeysAttributeName,
             [new Primitive(key.Name)],
@@ -426,12 +508,12 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         string tableName,
         CancellationToken cancellationToken)
     {
-        if (tableName == SystemTableName)
+        if (tableName == PrefixedSystemTableName)
             return OperationResult<bool>.Success(true);
 
         var systemKey = new DbKey(SystemTableKeyName, tableName);
 
-        await using var mutex = await CreateEntityMutexAsync(SystemTableName, systemKey, cancellationToken); //System table lock
+        await using var mutex = await CreateEntityMutexAsync(PrefixedSystemTableName, systemKey, cancellationToken); //System table lock
 
         // Remove only the dropped table's entry from the system table.
         // Previously this deleted with ReturnNewValues, which a delete cannot return: Data was always null,
@@ -439,7 +521,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         // DropTableAsync on them found no keys and silently dropped nothing). The system table is tiny;
         // it is not dropped here.
         var deleteResult = await DeleteItemCoreAsync(
-            SystemTableName,
+            PrefixedSystemTableName,
             systemKey,
             DbReturnItemBehavior.DoNotReturn,
             null,
@@ -454,7 +536,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         JObject item,
         CancellationToken cancellationToken)
     {
-        if (tableName == SystemTableName)
+        if (tableName == PrefixedSystemTableName)
             return OperationResult<bool>.Success(true);
 
         var conditions = new ConditionCoupling();
@@ -473,10 +555,10 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
 
         var systemKey = new DbKey(SystemTableKeyName, tableName);
 
-        await using var mutex = await CreateEntityMutexAsync(SystemTableName, systemKey, cancellationToken); //System table lock
+        await using var mutex = await CreateEntityMutexAsync(PrefixedSystemTableName, systemKey, cancellationToken); //System table lock
 
         var ifKeyAttrUsedSanityCheckResult = await ItemExistsCoreAsync(
-            SystemTableName,
+            PrefixedSystemTableName,
             systemKey,
             conditions,
             cancellationToken);
@@ -494,8 +576,14 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     internal static string SystemTableNamePostfix { private get; set; }  = "";
     protected static string SystemTableName => SystemTableNamePrefix + SystemTableNamePostfix;
 
+    /// <summary>
+    /// The physical name of this instance's system (registry) table: <see cref="SystemTableName"/> with <see cref="TableNamePrefix"/> applied.
+    /// </summary>
+    protected internal string PrefixedSystemTableName => (_tableNamePrefix ?? "") + SystemTableName;
+
     private async Task EnsureReadyForOperation()
     {
+        LockTableNamePrefix();
         if (_backupInActionMemoryService.Value)
         {
             await using var mutex = await DatabaseServiceBackup.CreateBackupMutexScopeAsync(MemoryService);

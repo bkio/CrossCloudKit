@@ -335,7 +335,7 @@ public class DatabaseServiceBackup: IAsyncDisposable
         {
             if (fullCleanUpBeforeRestoration)
             {
-                var tableNamesResult = await _databaseService.GetTableNamesCoreAsync(_cts.Token);
+                var tableNamesResult = await _databaseService.GetOwnPhysicalTableNamesAsync(_cts.Token);
                 if (!tableNamesResult.IsSuccessful)
                     throw new InvalidOperationException($"GetTableNamesAsync failed with: {tableNamesResult.ErrorMessage}");
                 var tableNames = tableNamesResult.Data;
@@ -356,7 +356,7 @@ public class DatabaseServiceBackup: IAsyncDisposable
 
             await Task.WhenAll(tables.Values.Select(async tableData =>
             {
-                var dropResult = await _databaseService.DropTableCoreAsync(tableData.TableName, _cts.Token);
+                var dropResult = await _databaseService.DropTableCoreAsync(_databaseService.ToPhysicalTableName(tableData.TableName), _cts.Token);
                 if (!dropResult.IsSuccessful)
                 {
                     errors.Add(dropResult.ErrorMessage);
@@ -365,7 +365,7 @@ public class DatabaseServiceBackup: IAsyncDisposable
                 await Task.WhenAll(tableData.Items.Select(async item =>
                 {
                     var putResult = await _databaseService.PutItemCoreAsync(
-                        tableData.TableName,
+                        _databaseService.ToPhysicalTableName(tableData.TableName),
                         new DbKey(tableData.KeyName, KeyFromBackup(item[tableData.KeyName].NotNull())),
                         (JObject)item,
                         DbReturnItemBehavior.DoNotReturn,
@@ -508,7 +508,7 @@ public class DatabaseServiceBackup: IAsyncDisposable
                 throw new InvalidOperationException($"BackupOrRestoreOperationStarts failed with: {opStartResult.ErrorMessage} ({opStartResult.StatusCode})");
             try
             {
-                var tableNamesResult = await _databaseService.GetTableNamesCoreAsync(_cts.Token);
+                var tableNamesResult = await _databaseService.GetOwnPhysicalTableNamesAsync(_cts.Token);
                 if (!tableNamesResult.IsSuccessful)
                     throw new InvalidOperationException($"GetTableNamesAsync failed with: {tableNamesResult.ErrorMessage}");
                 var tableNames = tableNamesResult.Data;
@@ -537,7 +537,7 @@ public class DatabaseServiceBackup: IAsyncDisposable
 
                     lock (finalArray)
                     {
-                        finalArray.Add(new JObject { [TableNameJsonKey] = tableName, [KeyNameJsonKey] = keyName, [ItemsJsonKey] = itemsJArray });
+                        finalArray.Add(new JObject { [TableNameJsonKey] = _databaseService.ToLogicalTableName(tableName), [KeyNameJsonKey] = keyName, [ItemsJsonKey] = itemsJArray });
                     }
                 })));
 

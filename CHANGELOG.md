@@ -26,6 +26,17 @@ Entries below are listed under the next version, which is `<push date>.79` if no
     `..._WithDefaultCredentialChain_ShouldReadAndWrite` (DynamoDB Local), `FileServiceAWSCredentialTests` (local fake S3 endpoint asserting
     the session token and path-style addressing), plus mock-based ownership tests for the Mongo, GC and File.GC injected clients.
 
+- **`TableNamePrefix`** on every database provider (implemented once in `DatabaseServiceBase`): an optional prefix applied to every table a
+  service creates, including its system (registry) table, so several applications can share one account/database.
+  `new DatabaseServiceAWS(...) { TableNamePrefix = "rf-" }`. Default is `null` (unchanged behaviour). Tables are still addressed by their logical
+  name; `GetTableNamesAsync` returns only this instance's tables (prefix stripped) and never a system table. The prefix accepts letters, digits,
+  `_ - .`, and must be set before the first operation. Backup and restore only touch the instance's own tables and store logical table names
+  (a backup can be restored into another prefix). Tests: `TableNamePrefix_ShouldIsolateTablesAndSystemRegistry`,
+  `TableNamePrefix_ShouldBeValidatedAndLockedAfterFirstUse` (all providers),
+  `DatabaseServiceAWS_WithTableNamePrefix_ShouldPrefixEveryDynamoDbTableIncludingTheSystemTable` (raw `ListTables`),
+  `TakeBackupThenRestore_WithTableNamePrefix_ShouldOnlyTouchOwnTablesAndStoreLogicalNames`.
+  Behaviour note: `GetTableNamesAsync` of an unprefixed service now also hides the system tables of other prefixes.
+
 ### Fixed
 - **MemoryServiceBasic: writers could hang forever after a handful of operations.**
   `MemoryServiceBasic` held a thread-affine, named OS mutex across `await PublishChangeNotificationAsync`. With a

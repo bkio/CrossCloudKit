@@ -1550,6 +1550,93 @@ public abstract class DatabaseServiceTestBase
         }
     }
 
+    [RetryFact(3, 5000)]
+    public async Task TableNamePrefix_ShouldIsolateTablesAndSystemRegistry()
+    {
+        var logicalTable = GetTestTableName();
+        var rand = Guid.NewGuid().ToString("N")[..8];
+        var prefixA = $"tpa{rand}-";
+        var prefixB = $"tpb{rand}-";
+        var key = new DbKey("Id", CreateStringKey("same-key"));
+
+        var serviceA = CreateDatabaseService();
+        var serviceB = CreateDatabaseService();
+        var plain = CreateDatabaseService();
+        ((DatabaseServiceBase)serviceA).TableNamePrefix = prefixA;
+        ((DatabaseServiceBase)serviceB).TableNamePrefix = prefixB;
+
+        try
+        {
+            (await serviceA.PutItemAsync(logicalTable, key, new JObject { ["Name"] = "A" })).IsSuccessful.Should().BeTrue();
+            (await serviceB.PutItemAsync(logicalTable, key, new JObject { ["Name"] = "B" })).IsSuccessful.Should().BeTrue();
+
+            // Same logical table + key, different prefix: items do not collide.
+            (await serviceA.GetItemAsync(logicalTable, key)).Data!["Name"]!.Value<string>().Should().Be("A");
+            (await serviceB.GetItemAsync(logicalTable, key)).Data!["Name"]!.Value<string>().Should().Be("B");
+
+            // Each prefixed service sees only its own tables, by their logical names.
+            var namesA = await serviceA.GetTableNamesAsync();
+            namesA.IsSuccessful.Should().BeTrue(namesA.ErrorMessage);
+            namesA.Data.Should().Contain(logicalTable);
+            namesA.Data.Should().NotContain(n => n.StartsWith(prefixA) || n.StartsWith(prefixB));
+            namesA.Data.Should().NotContain(n => n.Contains("system-table"));
+
+            // The registry (system table) is per prefix as well.
+            var keysA = await serviceA.GetTableKeysAsync(logicalTable);
+            keysA.IsSuccessful.Should().BeTrue(keysA.ErrorMessage);
+            keysA.Data.Should().Equal("Id");
+
+            // A service without a prefix sees the physical (prefixed) names of everything, but never a system table.
+            var namesPlain = await plain.GetTableNamesAsync();
+            namesPlain.Data.Should().Contain([prefixA + logicalTable, prefixB + logicalTable]);
+            namesPlain.Data.Should().NotContain(n => n.Contains("system-table"));
+
+            // Dropping A's table must not touch B's table or B's key registry.
+            (await serviceA.DropTableAsync(logicalTable)).IsSuccessful.Should().BeTrue();
+            (await serviceB.GetItemAsync(logicalTable, key)).Data!["Name"]!.Value<string>().Should().Be("B");
+            var keysB = await serviceB.GetTableKeysAsync(logicalTable);
+            keysB.Data.Should().Equal("Id");
+
+            (await serviceB.DropTableAsync(logicalTable)).IsSuccessful.Should().BeTrue();
+            var namesAfter = await plain.GetTableNamesAsync();
+            namesAfter.Data.Should().NotContain([prefixA + logicalTable, prefixB + logicalTable]);
+        }
+        finally
+        {
+            await CleanupDatabaseAsync(prefixA + logicalTable);
+            await CleanupDatabaseAsync(prefixB + logicalTable);
+            foreach (var service in new[] { serviceA, serviceB, plain })
+                if (service is IDisposable disposable)
+                    disposable.Dispose();
+        }
+    }
+
+    [RetryFact(3, 5000)]
+    public void TableNamePrefix_ShouldBeValidatedAndLockedAfterFirstUse()
+    {
+        var service = (DatabaseServiceBase)CreateDatabaseService();
+        try
+        {
+            service.TableNamePrefix.Should().BeNull("no prefix is the default");
+
+            var invalid = () => service.TableNamePrefix = "bad prefix/";
+            invalid.Should().Throw<ArgumentException>();
+
+            service.TableNamePrefix = "ok-prefix_1.";
+            service.TableNamePrefix.Should().Be("ok-prefix_1.");
+
+            _ = service.GetTableNamesAsync().GetAwaiter().GetResult();
+
+            var late = () => service.TableNamePrefix = "too-late-";
+            late.Should().Throw<InvalidOperationException>("changing the prefix after use would orphan existing tables");
+        }
+        finally
+        {
+            if (service is IDisposable disposable)
+                disposable.Dispose();
+        }
+    }
+
     /// <summary>
     /// Regression: concurrent writers on DISTINCT keys must neither hang nor interfere. [RetryFact(2, 100)]: xRetry treats maxRetries 1 as a plain xUnit test, which the AWS test project (Xunit.DependencyInjection) rejects; a deterministic hang fails both attempts
     /// so a hang cannot be hidden. Work is started with Task.Run so it runs on the thread pool, as in a CLI process.

@@ -129,6 +129,43 @@ public class DatabaseServiceAWSIntegrationTests : DatabaseServiceTestBase
     }
 
     [RetryFact(3, 5000)]
+    public async Task DatabaseServiceAWS_WithTableNamePrefix_ShouldPrefixEveryDynamoDbTableIncludingTheSystemTable()
+    {
+        var url = GetLocalUrl();
+        if (url == null) return;
+
+        var prefix = $"rfp{Guid.NewGuid().ToString("N")[..8]}-";
+        var service = new DatabaseServiceAWS(url, new MemoryServiceBasic()) { TableNamePrefix = prefix };
+        using var raw = new AmazonDynamoDBClient("none", "none", new AmazonDynamoDBConfig { ServiceURL = url });
+        var logicalTable = $"entities-{Guid.NewGuid():N}";
+        try
+        {
+            var put = await service.PutItemAsync(logicalTable, new DbKey("Id", new Primitive("k1")), new JObject { ["Name"] = "x" });
+            put.IsSuccessful.Should().BeTrue(put.ErrorMessage);
+
+            var all = new List<string>();
+            string? last = null;
+            do
+            {
+                var page = await raw.ListTablesAsync(new Amazon.DynamoDBv2.Model.ListTablesRequest { ExclusiveStartTableName = last });
+                all.AddRange(page.TableNames);
+                last = page.LastEvaluatedTableName;
+            } while (last != null);
+
+            var mine = all.Where(t => t.Contains(logicalTable) || t.Contains("cross-cloud-kit-database-system-table")).ToList();
+            mine.Should().Contain(t => t == $"{prefix}{logicalTable}-Id");
+            mine.Where(t => t.Contains("cross-cloud-kit-database-system-table") && t.StartsWith(prefix)).Should().NotBeEmpty(
+                "the system (registry) table must carry the prefix too");
+            all.Where(t => t.Contains(logicalTable)).Should().OnlyContain(t => t.StartsWith(prefix));
+        }
+        finally
+        {
+            await service.DropTableAsync(logicalTable);
+            service.Dispose();
+        }
+    }
+
+    [RetryFact(3, 5000)]
     public async Task DatabaseServiceAWS_WithSessionCredentials_ShouldReadAndWrite()
     {
         var url = GetLocalUrl();

@@ -436,6 +436,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "SetKeyValue",
                     keyValueArray.ToDictionary(kv => kv.Key, kv => kv.Value), cancellationToken);
             }
@@ -502,6 +504,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (addedSuccessfully && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "SetKeyValue",
                     new Dictionary<string, Primitive> { [key] = value }, cancellationToken);
             }
@@ -644,6 +648,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (wasRemoved && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "DeleteKey", key, cancellationToken);
             }
 
@@ -687,6 +693,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (wasRemoved && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync<string>(_pubSubService, memoryScope, "DeleteAllKeys", null, cancellationToken);
             }
 
@@ -793,6 +801,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (result.Count > 0 && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "SetKeyValue",
                     result.ToDictionary(kv => kv.Key, kv => new Primitive(kv.Value)), cancellationToken);
             }
@@ -835,6 +845,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "SetKeyValue",
                     new Dictionary<string, Primitive> { [key] = new(newValue) }, cancellationToken);
             }
@@ -889,6 +901,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "PushToListTail",
                     new { ListName = listName, Values = valueArray }, cancellationToken);
             }
@@ -941,6 +955,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "PushToListHead",
                     new { ListName = listName, Values = valueArray }, cancellationToken);
             }
@@ -996,6 +1012,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (addedValues.Count > 0 && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "PushToListTailIfNotExists",
                     new { ListName = listName, Values = addedValues }, cancellationToken);
             }
@@ -1038,6 +1056,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
                 if (publishChange && _pubSubService is not null)
                 {
+                    // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                    mutex.Dispose();
                     await PublishChangeNotificationAsync(_pubSubService, memoryScope, "PopLastElementOfList",
                         new { ListName = listName, Value = poppedValue }, cancellationToken);
                 }
@@ -1084,6 +1104,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (poppedValue != null && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "PopFirstElementOfList",
                     new { ListName = listName, Value = poppedValue }, cancellationToken);
             }
@@ -1134,6 +1156,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (removedValues.Count > 0 && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "RemoveElementsFromList",
                     new { ListName = listName, Values = removedValues }, cancellationToken);
             }
@@ -1213,6 +1237,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (wasNotEmpty && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "EmptyList",
                     new { ListName = listName }, cancellationToken);
             }
@@ -1275,6 +1301,8 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             if (clearedAny && publishChange && _pubSubService is not null)
             {
+                // The named OS mutex is thread-affine: release it on this thread BEFORE awaiting, never across an await.
+                mutex.Dispose();
                 await PublishChangeNotificationAsync(_pubSubService, memoryScope, "EmptyListAndSublists",
                     new { ListName = listName, SublistPrefix = sublistPrefix, ClearedLists = clearedLists }, cancellationToken);
             }

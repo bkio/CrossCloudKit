@@ -1550,6 +1550,73 @@ public abstract class DatabaseServiceTestBase
         }
     }
 
+    /// <summary>
+    /// Regression: concurrent writers on DISTINCT keys must neither hang nor interfere. [RetryFact(2, 100)]: xRetry treats maxRetries 1 as a plain xUnit test, which the AWS test project (Xunit.DependencyInjection) rejects; a deterministic hang fails both attempts
+    /// so a hang cannot be hidden. Work is started with Task.Run so it runs on the thread pool, as in a CLI process.
+    /// </summary>
+    [RetryFact(2, 100)]
+    public Task ConcurrentWrites_OnDistinctKeys_8Writers_ShouldCompleteAndMatchSequential() => ConcurrentWritesOnDistinctKeysAsync(8);
+
+    [RetryFact(2, 100)]
+    public Task ConcurrentWrites_OnDistinctKeys_16Writers_ShouldCompleteAndMatchSequential() => ConcurrentWritesOnDistinctKeysAsync(16);
+
+    private async Task ConcurrentWritesOnDistinctKeysAsync(int writers)
+    {
+        var service = CreateDatabaseService();
+        var concurrentTable = GetTestTableName() + "-conc";
+        var sequentialTable = GetTestTableName() + "-seq";
+
+        async Task DoWorkForKeyAsync(string table, int i)
+        {
+            var key = new DbKey("Id", new Primitive($"item-{i}"));
+
+            var put = await service.PutItemAsync(table, key, new JObject { ["Name"] = $"n{i}", ["Value"] = i });
+            put.IsSuccessful.Should().BeTrue($"put {i}: {put.ErrorMessage}");
+
+            var update = await service.UpdateItemAsync(table, key, new JObject { ["Extra"] = i * 2 });
+            update.IsSuccessful.Should().BeTrue($"update {i}: {update.ErrorMessage}");
+
+            for (var n = 0; n < 3; n++)
+            {
+                var inc = await service.IncrementAttributeAsync(table, key, "Counter", 1);
+                inc.IsSuccessful.Should().BeTrue($"increment {i}: {inc.ErrorMessage}");
+            }
+        }
+
+        async Task<List<string>> ReadAllNormalizedAsync(string table)
+        {
+            var scan = await service.ScanTableAsync(table);
+            scan.IsSuccessful.Should().BeTrue(scan.ErrorMessage);
+            return scan.Data.Items
+                .Select(item => item.ToString(Newtonsoft.Json.Formatting.None))
+                .OrderBy(s => s, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        try
+        {
+            for (var i = 0; i < writers; i++)
+                await DoWorkForKeyAsync(sequentialTable, i);
+
+            var concurrent = Task.WhenAll(Enumerable.Range(0, writers)
+                .Select(i => Task.Run(() => DoWorkForKeyAsync(concurrentTable, i))));
+            await concurrent.WaitAsync(TimeSpan.FromSeconds(90));
+
+            var sequentialItems = await ReadAllNormalizedAsync(sequentialTable);
+            var concurrentItems = await ReadAllNormalizedAsync(concurrentTable);
+
+            concurrentItems.Should().HaveCount(writers);
+            concurrentItems.Should().Equal(sequentialItems);
+        }
+        finally
+        {
+            await CleanupDatabaseAsync(concurrentTable);
+            await CleanupDatabaseAsync(sequentialTable);
+            if (service is IDisposable disposable)
+                disposable.Dispose();
+        }
+    }
+
     [RetryFact(3, 5000)]
     public async Task DropTableAsync_WhenTableDoesNotExist_ShouldSucceed()
     {

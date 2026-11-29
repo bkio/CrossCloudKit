@@ -343,6 +343,8 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
             JTokenType.Float => new Value { DoubleValue = (double)value },
             JTokenType.Boolean => new Value { BooleanValue = (bool)value },
             JTokenType.String => new Value { StringValue = value.Value<string>() },
+            // Same ISO text the other providers store for a Date token (value.ToString() would be culture-formatted).
+            JTokenType.Date => new Value { StringValue = value.ToString(Newtonsoft.Json.Formatting.None).Trim('"') },
             _ => new Value { StringValue = value.ToString() }
         };
     }

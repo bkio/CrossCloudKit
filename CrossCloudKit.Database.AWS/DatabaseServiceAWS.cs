@@ -534,7 +534,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
             if (conditions != null)
             {
                 var document = Document.FromAttributeMap(response.Item);
-                var jsonObject = JObject.Parse(document.ToJson());
+                var jsonObject = CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(document.ToJson());
                 AddKeyToJson(jsonObject, key.Name, key.Value);
 
                 if (!EvaluateCondition(jsonObject, conditions))
@@ -588,7 +588,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                 return OperationResult<JObject?>.Success(null);
             }
 
-            var result = JObject.Parse(document.ToJson());
+            var result = CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(document.ToJson());
             AddKeyToJson(result, key.Name, key.Value);
             ApplyOptions(result);
 
@@ -702,7 +702,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
 
             if (document != null)
             {
-                var result = JObject.Parse(document.ToJson());
+                var result = CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(document.ToJson());
                 ApplyOptions(result);
                 return OperationResult<JObject?>.Success(result);
             }
@@ -854,7 +854,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                 var response = await responseTask;
                 if (response.Attributes?.Count > 0)
                 {
-                    var result = JObject.Parse(Document.FromAttributeMap(response.Attributes).ToJson());
+                    var result = CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(Document.FromAttributeMap(response.Attributes).ToJson());
                     ApplyOptions(result);
                     return OperationResult<JObject?>.Success(result);
                 }
@@ -1068,7 +1068,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                 if (response.Attributes?.Count > 0)
                 {
                     var document = Document.FromAttributeMap(response.Attributes);
-                    var jsonObject = JObject.Parse(document.ToJson());
+                    var jsonObject = CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(document.ToJson());
 
                     var valueToken = NavigateToNestedProperty(jsonObject, numericAttributeName);
                     if (valueToken != null && double.TryParse(valueToken.ToString(), out var newValue))
@@ -1394,14 +1394,14 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                 if (returnBehavior == DbReturnItemBehavior.ReturnNewValues)
                 {
                     // The put succeeded (a failed condition throws), so the stored item is exactly what was written.
-                    var written = JObject.Parse(itemAsDocument.ToJson());
+                    var written = CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(itemAsDocument.ToJson());
                     ApplyOptions(written);
                     return OperationResult<JObject?>.Success(written);
                 }
 
                 if (document != null)
                 {
-                    var result = JObject.Parse(document.ToJson());
+                    var result = CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(document.ToJson());
                     ApplyOptions(result);
                     return OperationResult<JObject?>.Success(result);
                 }
@@ -1441,7 +1441,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
 
                 if (document != null)
                 {
-                    var result = JObject.Parse(document.ToJson());
+                    var result = CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(document.ToJson());
                     ApplyOptions(result);
                     return OperationResult<JObject?>.Success(result);
                 }
@@ -1496,7 +1496,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                     do
                     {
                         var documents = await search.GetNextSetAsync(cancellationToken);
-                        foreach (var jsonObject in documents.Select(document => JObject.Parse(document.ToJson())))
+                        foreach (var jsonObject in documents.Select(document => CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(document.ToJson())))
                         {
                             ApplyOptions(jsonObject);
                             results.Add(jsonObject);
@@ -1600,7 +1600,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                 var search = table.Scan(config);
                 var documents = await search.GetNextSetAsync(cancellationToken);
 
-                foreach (var jsonObject in documents.Select(document => JObject.Parse(document.ToJson())))
+                foreach (var jsonObject in documents.Select(document => CrossCloudKit.Utilities.Common.JsonUtilities.ParseJObjectPreservingStrings(document.ToJson())))
                 {
                     ApplyOptions(jsonObject);
                     results.Add(jsonObject);

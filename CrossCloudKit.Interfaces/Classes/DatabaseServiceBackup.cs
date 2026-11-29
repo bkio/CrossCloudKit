@@ -281,7 +281,7 @@ public class DatabaseServiceBackup: IAsyncDisposable
                 _cts.Token);
 
             var jsonAsString = Encoding.UTF8.GetString(mStream.ToArray());
-            var asJsonArray = JArray.Parse(jsonAsString);
+            var asJsonArray = JsonUtilities.ParseJArrayPreservingStrings(jsonAsString);
 
             foreach (var jTok in asJsonArray)
             {

@@ -38,6 +38,14 @@ Entries below are listed under the next version, which is `<push date>.79` if no
   Behaviour note: `GetTableNamesAsync` of an unprefixed service now also hides the system tables of other prefixes.
 
 ### Fixed
+- **Date-looking strings no longer come back as culture-formatted strings.** A string written as `"2026-01-09T10:00:00.0000000Z"` was parsed with
+  Newtonsoft's default `DateParseHandling.DateTime` on read, became a Date token and then rendered as `"01/09/2026 10:00:00"`, so every unchanged row
+  looked changed. All parses of stored data now use `JsonUtilities.ParseJObjectPreservingStrings` / `ParseJArrayPreservingStrings`
+  (`DateParseHandling.None`): `DatabaseServiceBasic` item files, all 10 reads in `DatabaseServiceAWS`, `DatabaseServiceMongo.BsonToJObject`
+  and the backup restore. GC already read strings as strings; its write side now stores a `DateTime` *token* as ISO text like the other providers
+  (it used to store the culture format). `MemoryServiceBasic` was checked and already round-trips these strings byte-identically.
+  Test: `PutItem_WithIsoDateStrings_ShouldRoundTripAsIdenticalStrings` (Get, GetItems, Scan; Z / offset / local / date-only / nested / array / Date token).
+  Rows already stored as culture-formatted text stay as they are.
 - **DatabaseServiceAWS: empty strings (`""`).** Writing an item that contained `""` failed (`Collection was modified; enumeration operation may not
   execute`, a bug in the `NullEmptyStrings` helper, which has been removed), and where it did not fail the value was nulled or dropped. DynamoDB has
   accepted empty strings for non-key attributes since 2020, so `""` is now stored and read back as `""`, like every other provider; tables are built with

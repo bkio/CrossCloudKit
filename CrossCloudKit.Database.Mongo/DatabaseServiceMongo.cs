@@ -1541,7 +1541,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
 
             // Use relaxed mode to convert numbers to natural JSON format instead of extended format
             var jsonString = document.ToJson(new JsonWriterSettings { OutputMode = JsonOutputMode.RelaxedExtendedJson });
-            return JObject.Parse(jsonString);
+            return JsonUtilities.ParseJObjectPreservingStrings(jsonString);
         }
         catch
         {

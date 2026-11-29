@@ -1597,6 +1597,68 @@ public abstract class DatabaseServiceTestBase
     }
 
     [RetryFact(3, 5000)]
+    public async Task PutItem_WithIsoDateStrings_ShouldRoundTripAsIdenticalStrings()
+    {
+        // Regression: strings that merely look like dates were parsed into Date tokens on read and then came back
+        // culture-formatted ("01/09/2026 10:00:00"), so every unchanged row looked changed.
+        var service = CreateDatabaseService();
+        var tableName = GetTestTableName();
+        var key = new DbKey("Id", CreateStringKey("iso-dates"));
+        const string utc = "2026-01-09T10:00:00.0000000Z";
+        const string offset = "2026-01-09T10:00:00+02:00";
+        const string local = "2026-01-09T10:00:00";
+        const string dateOnly = "2026-01-09";
+        // A DateTime TOKEN (not a string) must be stored as its ISO text on every provider.
+        var dateToken = new DateTime(2026, 1, 9, 10, 0, 0, DateTimeKind.Utc);
+        var dateTokenAsStored = Newtonsoft.Json.JsonConvert.SerializeObject(dateToken).Trim('"');
+
+        try
+        {
+            var put = await service.PutItemAsync(tableName, key, new JObject
+            {
+                ["Utc"] = utc,
+                ["Offset"] = offset,
+                ["Nested"] = new JObject { ["Local"] = local },
+                ["List"] = new JArray { dateOnly, utc },
+                ["Token"] = dateToken
+            });
+            put.IsSuccessful.Should().BeTrue(put.ErrorMessage);
+
+            void AssertItem(JObject item, string source)
+            {
+                foreach (var (token, expected) in new (JToken? Token, string Expected)[]
+                         {
+                             (item["Utc"], utc), (item["Offset"], offset), (item["Nested"]?["Local"], local),
+                             (item["List"]?[0], dateOnly), (item["List"]?[1], utc), (item["Token"], dateTokenAsStored)
+                         })
+                {
+                    token.Should().NotBeNull(source);
+                    token!.Type.Should().Be(JTokenType.String, $"{source}: '{expected}' must stay a string");
+                    token.Value<string>().Should().Be(expected, source);
+                }
+            }
+
+            var get = await service.GetItemAsync(tableName, key);
+            get.IsSuccessful.Should().BeTrue(get.ErrorMessage);
+            AssertItem(get.Data!, "GetItem");
+
+            var getMany = await service.GetItemsAsync(tableName, [key]);
+            getMany.IsSuccessful.Should().BeTrue(getMany.ErrorMessage);
+            AssertItem(getMany.Data.Single(), "GetItems");
+
+            var scan = await service.ScanTableAsync(tableName);
+            scan.IsSuccessful.Should().BeTrue(scan.ErrorMessage);
+            AssertItem(scan.Data.Items.Single(), "ScanTable");
+        }
+        finally
+        {
+            await CleanupDatabaseAsync(tableName);
+            if (service is IDisposable disposable)
+                disposable.Dispose();
+        }
+    }
+
+    [RetryFact(3, 5000)]
     public async Task Operations_WithEmptyStringKey_ShouldReturnBadRequest()
     {
         // DynamoDB cannot store an empty string as a key; every provider now rejects it the same, clean way.

@@ -13,6 +13,27 @@ namespace CrossCloudKit.Utilities.Common;
 public static class JsonUtilities
 {
     /// <summary>
+    /// Parses a JSON object WITHOUT turning date-looking strings into date tokens.
+    /// <see cref="JObject.Parse(string)"/> uses <see cref="DateParseHandling.DateTime"/>, which converts a stored string such as
+    /// <c>"2026-01-09T10:00:00.0000000Z"</c> into a Date token that later renders culture-formatted ("01/09/2026 10:00:00"),
+    /// so a value that was written as a string no longer comes back as that string. Use this for every parse of stored data.
+    /// </summary>
+    public static JObject ParseJObjectPreservingStrings(string json)
+    {
+        using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
+        return JObject.Load(reader);
+    }
+
+    /// <summary>
+    /// Array variant of <see cref="ParseJObjectPreservingStrings"/>.
+    /// </summary>
+    public static JArray ParseJArrayPreservingStrings(string json)
+    {
+        using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
+        return JArray.Load(reader);
+    }
+
+    /// <summary>
     /// Converts round float values to integers throughout a JObject recursively.
     /// </summary>
     /// <param name="jsonObject">The JObject to process</param>

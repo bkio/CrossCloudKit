@@ -137,7 +137,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
 
             var json = await File.ReadAllTextAsync(filePath, Encoding.UTF8, cancellationToken);
 
-            return string.IsNullOrWhiteSpace(json) ? null : JObject.Parse(json);
+            return string.IsNullOrWhiteSpace(json) ? null : JsonUtilities.ParseJObjectPreservingStrings(json);
         }
         catch (Exception)
         {

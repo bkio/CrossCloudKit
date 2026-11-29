@@ -46,7 +46,10 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
     public override bool IsInitialized => _bInitializationSucceed;
 
     private readonly IMongoDatabase? _mongoDB;
-    private readonly MongoClient? _mongoClient;
+    private readonly IMongoClient? _mongoClient;
+
+    /// <summary>False when the caller injected the client and keeps ownership of it.</summary>
+    private readonly bool _ownsClient = true;
 
     private readonly Dictionary<string, IMongoCollection<BsonDocument>> _tableMap = [];
     private readonly object _tableMapDictionaryLock = new();
@@ -102,6 +105,37 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         {
             _mongoClient = new MongoClient(connectionString);
             _mongoDB = _mongoClient.GetDatabase(mongoDatabase);
+            _bInitializationSucceed = _mongoDB != null;
+        }
+        catch (Exception e)
+        {
+            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Message} \n Trace: {e.StackTrace}");
+            _bInitializationSucceed = false;
+        }
+    }
+
+    /// <summary>
+    /// DatabaseServiceMongoDB: Constructor for an <see cref="IMongoClient"/> that the caller has configured and owns
+    /// (any authentication, TLS, retry settings, ...). The client is NOT disposed by this service.
+    /// </summary>
+    /// <param name="mongoClient">The MongoDB client to use</param>
+    /// <param name="mongoDatabase">MongoDB Database Name</param>
+    /// <param name="memoryService">This memory service will be used to ensure global atomicity on functions</param>
+    /// <param name="errorMessageAction">Error messages will be pushed to this action</param>
+    public DatabaseServiceMongo(
+        IMongoClient mongoClient,
+        string mongoDatabase,
+        IMemoryService memoryService,
+        Action<string>? errorMessageAction = null) : base(memoryService)
+    {
+        ArgumentNullException.ThrowIfNull(mongoClient);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mongoDatabase);
+
+        _ownsClient = false;
+        try
+        {
+            _mongoClient = mongoClient;
+            _mongoDB = mongoClient.GetDatabase(mongoDatabase);
             _bInitializationSucceed = _mongoDB != null;
         }
         catch (Exception e)
@@ -1612,7 +1646,8 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
 
     public void Dispose()
     {
-        _mongoClient?.Dispose();
+        if (_ownsClient)
+            _mongoClient?.Dispose();
         // ReSharper disable once GCSuppressFinalizeForTypeWithoutDestructor
         GC.SuppressFinalize(this);
     }

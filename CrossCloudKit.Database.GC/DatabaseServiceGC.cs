@@ -205,6 +205,24 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
     }
 
     /// <summary>
+    /// DatabaseServiceGC: Constructor for a <see cref="DatastoreDb"/> that the caller has configured and owns
+    /// (any credentials, namespace, emulator endpoint, ...).
+    /// </summary>
+    /// <param name="datastoreDb">The Datastore database to use</param>
+    /// <param name="memoryService">This memory service will be used to ensure global atomicity on functions</param>
+    /// <param name="errorMessageAction">Error messages will be pushed to this action</param>
+    public DatabaseServiceGC(
+        DatastoreDb datastoreDb,
+        IMemoryService memoryService,
+        Action<string>? errorMessageAction = null) : base(memoryService)
+    {
+        ArgumentNullException.ThrowIfNull(datastoreDb);
+
+        _dsdb = datastoreDb;
+        _bInitializationSucceed = true;
+    }
+
+    /// <summary>
     /// DatabaseServiceGC: Constructor for default credentials (uses Application Default Credentials)
     /// </summary>
     /// <param name="projectId">GC Project ID</param>

@@ -19,6 +19,9 @@
 
   <ItemGroup>
     <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.0.4.1" />
+    <!-- Needed at runtime for SSO profiles (aws sso login) resolved by the default credential chain -->
+    <PackageReference Include="AWSSDK.SSO" Version="4.0.100.27" />
+    <PackageReference Include="AWSSDK.SSOOIDC" Version="4.0.100.26" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
   </ItemGroup>
 

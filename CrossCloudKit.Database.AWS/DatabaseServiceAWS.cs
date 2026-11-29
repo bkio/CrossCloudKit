@@ -43,7 +43,13 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
     /// <summary>
     /// AWS DynamoDB Client that is responsible to serve to this object
     /// </summary>
-    private readonly AmazonDynamoDBClient? _dynamoDbClient;
+    private readonly IAmazonDynamoDB? _dynamoDbClient;
+
+    /// <summary>
+    /// True when this service created <see cref="_dynamoDbClient"/> and must dispose it;
+    /// false when the caller injected the client and keeps ownership.
+    /// </summary>
+    private readonly bool _ownsClient;
 
     /// <summary>
     /// Holds initialization success
@@ -75,6 +81,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(secretKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(region);
 
+        _ownsClient = true;
         try
         {
             // Check for obviously invalid credentials before creating client
@@ -111,6 +118,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceUrl);
 
+        _ownsClient = true;
         try
         {
             _dynamoDbClient = new AmazonDynamoDBClient("none", "none", new AmazonDynamoDBConfig
@@ -124,6 +132,109 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
             errorMessageAction?.Invoke($"DatabaseServiceAWS->Constructor: {e.Message}, Trace: {e.StackTrace}");
             _initializationSucceed = false;
         }
+    }
+
+    /// <summary>
+    /// DatabaseServiceAWS: Constructor for any <see cref="Amazon.Runtime.AWSCredentials"/>, e.g. temporary session
+    /// credentials (<see cref="Amazon.Runtime.SessionAWSCredentials"/>), assumed-role or SSO credentials,
+    /// so no long-lived IAM-user access key is needed.
+    /// </summary>
+    /// <param name="credentials">Credentials used to sign requests</param>
+    /// <param name="region">AWS Region that DynamoDB Client will connect to (e.g., eu-west-1)</param>
+    /// <param name="memoryService">This memory service will be used to ensure global atomicity on functions</param>
+    /// <param name="errorMessageAction">Error messages will be pushed to this action</param>
+    /// <param name="serviceUrl">Optional endpoint override (DynamoDB Local, emulators). Null uses the regional AWS endpoint.</param>
+    public DatabaseServiceAWS(
+        Amazon.Runtime.AWSCredentials credentials,
+        string region,
+        IMemoryService memoryService,
+        Action<string>? errorMessageAction = null,
+        string? serviceUrl = null) : base(memoryService)
+    {
+        ArgumentNullException.ThrowIfNull(credentials);
+        ArgumentException.ThrowIfNullOrWhiteSpace(region);
+
+        _ownsClient = true;
+        try
+        {
+            _dynamoDbClient = new AmazonDynamoDBClient(credentials, CreateConfig(region, serviceUrl));
+            _initializationSucceed = true;
+        }
+        catch (Exception e)
+        {
+            errorMessageAction?.Invoke($"DatabaseServiceAWS->Constructor: {e.Message}, Trace: {e.StackTrace}");
+            _initializationSucceed = false;
+        }
+    }
+
+    /// <summary>
+    /// DatabaseServiceAWS: Constructor for a DynamoDB client that the caller has configured and owns
+    /// (any credentials, retry policy, endpoint, ...). The client is NOT disposed by this service.
+    /// </summary>
+    /// <param name="client">The DynamoDB client to use</param>
+    /// <param name="memoryService">This memory service will be used to ensure global atomicity on functions</param>
+    /// <param name="errorMessageAction">Error messages will be pushed to this action</param>
+    public DatabaseServiceAWS(
+        IAmazonDynamoDB client,
+        IMemoryService memoryService,
+        Action<string>? errorMessageAction = null) : this(
+        client ?? throw new ArgumentNullException(nameof(client)), false, memoryService, errorMessageAction)
+    {
+    }
+
+    private DatabaseServiceAWS(
+        IAmazonDynamoDB? client,
+        bool ownsClient,
+        IMemoryService memoryService,
+        Action<string>? errorMessageAction) : base(memoryService)
+    {
+        _dynamoDbClient = client;
+        _ownsClient = ownsClient;
+        _initializationSucceed = client != null;
+        if (client == null)
+            errorMessageAction?.Invoke("DatabaseServiceAWS->Constructor: DynamoDB client could not be created.");
+    }
+
+    /// <summary>
+    /// Creates a service that uses the AWS SDK default credential chain: environment variables,
+    /// shared credentials file / SSO profile (AWS_PROFILE), CloudShell, ECS task role, EC2 instance role.
+    /// </summary>
+    /// <param name="region">AWS Region (e.g., eu-west-1). Null or empty lets the SDK resolve it (AWS_REGION, profile).</param>
+    /// <param name="memoryService">This memory service will be used to ensure global atomicity on functions</param>
+    /// <param name="errorMessageAction">Error messages will be pushed to this action</param>
+    /// <param name="serviceUrl">Optional endpoint override (DynamoDB Local, emulators). Null uses the regional AWS endpoint.</param>
+    public static DatabaseServiceAWS CreateWithDefaultCredentials(
+        string? region,
+        IMemoryService memoryService,
+        Action<string>? errorMessageAction = null,
+        string? serviceUrl = null)
+    {
+        ArgumentNullException.ThrowIfNull(memoryService);
+
+        AmazonDynamoDBClient? client = null;
+        try
+        {
+            client = new AmazonDynamoDBClient(CreateConfig(region, serviceUrl));
+        }
+        catch (Exception e)
+        {
+            errorMessageAction?.Invoke($"DatabaseServiceAWS->CreateWithDefaultCredentials: {e.Message}, Trace: {e.StackTrace}");
+        }
+        return new DatabaseServiceAWS(client, true, memoryService, null);
+    }
+
+    private static AmazonDynamoDBConfig CreateConfig(string? region, string? serviceUrl)
+    {
+        var config = new AmazonDynamoDBConfig();
+        if (!string.IsNullOrWhiteSpace(region))
+            config.RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(region);
+        if (!string.IsNullOrWhiteSpace(serviceUrl))
+        {
+            config.ServiceURL = serviceUrl;
+            if (!string.IsNullOrWhiteSpace(region))
+                config.AuthenticationRegion = region;
+        }
+        return config;
     }
 
     /// <summary>
@@ -2292,7 +2403,8 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
 
     public void Dispose()
     {
-        _dynamoDbClient?.Dispose();
+        if (_ownsClient)
+            _dynamoDbClient?.Dispose();
         // ReSharper disable once GCSuppressFinalizeForTypeWithoutDestructor
         GC.SuppressFinalize(this);
     }

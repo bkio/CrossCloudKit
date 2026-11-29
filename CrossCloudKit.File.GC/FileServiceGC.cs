@@ -34,6 +34,9 @@ public sealed class FileServiceGC : IFileService, IAsyncDisposable
     private readonly ServiceAccountCredential? _credentialScoped;
     private readonly string _projectId;
 
+    /// <summary>False when the caller injected the StorageClient and keeps ownership of it.</summary>
+    private readonly bool _ownsClient = true;
+
     /// <summary>
     /// Gets a value indicating whether the file service has been successfully initialized.
     /// </summary>
@@ -123,6 +126,32 @@ public sealed class FileServiceGC : IFileService, IAsyncDisposable
             errorMessageAction?.Invoke($"FileServiceGC->Constructor: {e.Message}, Trace: {e.StackTrace}");
             _initializationSucceed = false;
         }
+    }
+
+    /// <summary>
+    /// FileServiceGC: Constructor for a <see cref="StorageClient"/> that the caller has configured and owns
+    /// (any credentials, emulator endpoint, ...). The client is NOT disposed by this service.
+    /// </summary>
+    /// <param name="projectId">Google Cloud Project ID</param>
+    /// <param name="storageClient">The storage client to use</param>
+    /// <param name="signingCredential">Service account credential used to create signed URLs.
+    /// Without it (null), the signed-URL functions report that they are unavailable (as with default credentials).
+    /// Both trailing parameters are required so that existing calls such as <c>new FileServiceGC(project, null)</c> stay unambiguous.</param>
+    /// <param name="errorMessageAction">Error messages will be pushed to this action</param>
+    public FileServiceGC(
+        string projectId,
+        StorageClient storageClient,
+        ServiceAccountCredential? signingCredential,
+        Action<string>? errorMessageAction)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
+        ArgumentNullException.ThrowIfNull(storageClient);
+
+        _projectId = projectId;
+        _ownsClient = false;
+        _gsClient = storageClient;
+        _credentialScoped = signingCredential;
+        _initializationSucceed = true;
     }
 
     /// <summary>
@@ -964,7 +993,8 @@ public sealed class FileServiceGC : IFileService, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _gsClient?.Dispose();
+        if (_ownsClient)
+            _gsClient?.Dispose();
         // ReSharper disable once GCSuppressFinalizeForTypeWithoutDestructor
         System.GC.SuppressFinalize(this);
         await Task.CompletedTask;

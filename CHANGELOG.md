@@ -5,6 +5,27 @@ Entries below are listed under the next version, which is `<push date>.79` if no
 
 ## Unreleased
 
+### Added
+- **Credentials without long-lived keys** (items for CloudShell / SSO / IAM roles / ECS task roles):
+  - `DatabaseServiceAWS(AWSCredentials credentials, string region, IMemoryService, Action<string>? = null, string? serviceUrl = null)`
+    for session, assumed-role or SSO credentials.
+  - `DatabaseServiceAWS(IAmazonDynamoDB client, IMemoryService, Action<string>? = null)`: bring your own, caller-owned client (never disposed by the service).
+  - `DatabaseServiceAWS.CreateWithDefaultCredentials(region, memoryService, errorAction, serviceUrl)`: AWS SDK default chain
+    (env vars, `AWS_PROFILE` / SSO profile, CloudShell, ECS task role, EC2 role).
+  - `FileServiceAWS(AWSCredentials, region, serviceUrl = null)`, `FileServiceAWS(AmazonS3Client, region)` (caller-owned) and
+    `FileServiceAWS.CreateWithDefaultCredentials(region, serviceUrl = null)`. `serviceUrl` points at an S3 emulator and uses path-style addressing.
+  - Same "bring your own client" option for the other providers: `DatabaseServiceGC(DatastoreDb, IMemoryService, Action<string>? = null)`,
+    `DatabaseServiceMongo(IMongoClient, string database, IMemoryService, Action<string>? = null)`,
+    `FileServiceGC(string projectId, StorageClient, ServiceAccountCredential? signingCredential, Action<string>? errorAction)`
+    (both trailing parameters are required so existing `new FileServiceGC(project, null)` calls stay unambiguous).
+  - Existing constructors are unchanged. `Database.AWS` and `File.AWS` now reference `AWSSDK.SSO` / `AWSSDK.SSOOIDC` (needed by SSO profiles);
+    this raises the resolved `AWSSDK.Core` to >= 4.0.103 (still 4.x).
+  - Note for callers: passing a bare `null` literal as the first argument of the new `IAmazonDynamoDB` / `AWSCredentials` / `IMongoClient`
+    overloads can be ambiguous with the string overloads; cast the null.
+  - Tests: `DatabaseServiceAWS_WithSessionCredentials_ShouldReadAndWrite`, `..._WithInjectedClient_ShouldWorkAndLeaveClientUndisposed`,
+    `..._WithDefaultCredentialChain_ShouldReadAndWrite` (DynamoDB Local), `FileServiceAWSCredentialTests` (local fake S3 endpoint asserting
+    the session token and path-style addressing), plus mock-based ownership tests for the Mongo, GC and File.GC injected clients.
+
 ### Fixed
 - **MemoryServiceBasic: writers could hang forever after a handful of operations.**
   `MemoryServiceBasic` held a thread-affine, named OS mutex across `await PublishChangeNotificationAsync`. With a

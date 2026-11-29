@@ -1,10 +1,15 @@
 // Copyright (c) 2022- Burak Kara, MIT License
 // See LICENSE file in the project root for full license information.
 
+using Amazon.DynamoDBv2;
+using Amazon.Runtime;
 using CrossCloudKit.Database.Tests.Common;
 using CrossCloudKit.Interfaces;
+using CrossCloudKit.Interfaces.Classes;
 using CrossCloudKit.Memory.Basic;
+using CrossCloudKit.Utilities.Common;
 using FluentAssertions;
+using Newtonsoft.Json.Linq;
 using xRetry;
 using Xunit;
 
@@ -94,5 +99,91 @@ public class DatabaseServiceAWSIntegrationTests : DatabaseServiceTestBase
 
         // Cleanup
         service.Dispose();
+    }
+
+    // ---- Credential / client injection (run against DynamoDB Local; skipped when AWS_DYNAMODB_LOCAL_URL is not set) ----
+
+    private static string? GetLocalUrl()
+    {
+        var url = Environment.GetEnvironmentVariable("AWS_DYNAMODB_LOCAL_URL");
+        return string.IsNullOrEmpty(url) ? null : url;
+    }
+
+    private static async Task AssertRoundTripAsync(DatabaseServiceAWS service)
+    {
+        service.IsInitialized.Should().BeTrue();
+        var table = $"cred-test-{Guid.NewGuid():N}";
+        var key = new DbKey("Id", new Primitive("k1"));
+        try
+        {
+            var put = await service.PutItemAsync(table, key, new JObject { ["Name"] = "x" });
+            put.IsSuccessful.Should().BeTrue(put.ErrorMessage);
+            var get = await service.GetItemAsync(table, key);
+            get.IsSuccessful.Should().BeTrue(get.ErrorMessage);
+            get.Data!["Name"]!.Value<string>().Should().Be("x");
+        }
+        finally
+        {
+            await service.DropTableAsync(table);
+        }
+    }
+
+    [RetryFact(3, 5000)]
+    public async Task DatabaseServiceAWS_WithSessionCredentials_ShouldReadAndWrite()
+    {
+        var url = GetLocalUrl();
+        if (url == null) return;
+
+        var credentials = new SessionAWSCredentials("TESTACCESSKEYID", "testsecretkey", "TESTSESSIONTOKEN");
+        var service = new DatabaseServiceAWS(credentials, "eu-west-1", new MemoryServiceBasic(), null, url);
+        try { await AssertRoundTripAsync(service); }
+        finally { service.Dispose(); }
+    }
+
+    [RetryFact(3, 5000)]
+    public async Task DatabaseServiceAWS_WithInjectedClient_ShouldWorkAndLeaveClientUndisposed()
+    {
+        var url = GetLocalUrl();
+        if (url == null) return;
+
+        var client = new AmazonDynamoDBClient(
+            new SessionAWSCredentials("TESTACCESSKEYID", "testsecretkey", "TESTSESSIONTOKEN"),
+            new AmazonDynamoDBConfig { ServiceURL = url, AuthenticationRegion = "eu-west-1" });
+        try
+        {
+            var service = new DatabaseServiceAWS(client, new MemoryServiceBasic());
+            await AssertRoundTripAsync(service);
+            service.Dispose();
+
+            // The caller owns the injected client: it must still be usable after the service is disposed.
+            var tables = await client.ListTablesAsync();
+            tables.Should().NotBeNull();
+        }
+        finally { client.Dispose(); }
+    }
+
+    [RetryFact(3, 5000)]
+    public async Task DatabaseServiceAWS_WithDefaultCredentialChain_ShouldReadAndWrite()
+    {
+        var url = GetLocalUrl();
+        if (url == null) return;
+
+        string[] names = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"];
+        var previous = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        try
+        {
+            Environment.SetEnvironmentVariable("AWS_ACCESS_KEY_ID", "ENVACCESSKEYID");
+            Environment.SetEnvironmentVariable("AWS_SECRET_ACCESS_KEY", "envsecretkey");
+            Environment.SetEnvironmentVariable("AWS_SESSION_TOKEN", "ENVSESSIONTOKEN");
+
+            var service = DatabaseServiceAWS.CreateWithDefaultCredentials("eu-west-1", new MemoryServiceBasic(), null, url);
+            try { await AssertRoundTripAsync(service); }
+            finally { service.Dispose(); }
+        }
+        finally
+        {
+            for (var i = 0; i < names.Length; i++)
+                Environment.SetEnvironmentVariable(names[i], previous[i]);
+        }
     }
 }

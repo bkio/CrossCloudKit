@@ -34,6 +34,12 @@ public class FileServiceAWS : IFileService, IAsyncDisposable
     protected readonly string? RegionSystemName;
 
     /// <summary>
+    /// True when this service created <see cref="S3Client"/> and must dispose it; false when the caller injected the
+    /// client and keeps ownership.
+    /// </summary>
+    protected bool OwnsS3Client = true;
+
+    /// <summary>
     /// Gets a value indicating whether the service was initialized successfully
     /// </summary>
     public bool IsInitialized { get; protected init; }
@@ -71,6 +77,112 @@ public class FileServiceAWS : IFileService, IAsyncDisposable
             IsInitialized = false;
         }
     }
+    /// <summary>
+    /// Initializes a new instance of the FileServiceAWS class using any <see cref="Amazon.Runtime.AWSCredentials"/>,
+    /// e.g. temporary session credentials, assumed-role or SSO credentials (no long-lived access key needed).
+    /// </summary>
+    /// <param name="credentials">Credentials used to sign requests</param>
+    /// <param name="region">AWS Region (e.g., eu-west-1)</param>
+    /// <param name="serviceUrl">Optional endpoint override for S3 emulators (MinIO, LocalStack, ...). When set,
+    /// path-style addressing is used. Null uses the regional AWS endpoint.</param>
+    public FileServiceAWS(Amazon.Runtime.AWSCredentials credentials, string region, string? serviceUrl = null)
+    {
+        try
+        {
+            ArgumentNullException.ThrowIfNull(credentials);
+            ArgumentException.ThrowIfNullOrWhiteSpace(region);
+
+            AWSCredentials = credentials;
+            RegionSystemName = region;
+            RegionEndpoint = RegionEndpoint.GetBySystemName(region);
+
+            S3Client = new AmazonS3Client(credentials, CreateS3Config(region, serviceUrl));
+            TransferUtil = CreateTransferUtility(S3Client);
+
+            IsInitialized = true;
+        }
+        catch
+        {
+            IsInitialized = false;
+        }
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the FileServiceAWS class for an S3 client that the caller has configured and
+    /// owns (any credentials, retry policy, endpoint, ...). The client is NOT disposed by this service.
+    /// </summary>
+    /// <param name="client">The S3 client to use</param>
+    /// <param name="region">AWS Region name, used to build SNS ARNs for notifications (e.g., eu-west-1)</param>
+    public FileServiceAWS(AmazonS3Client client, string region) : this(client, region, false)
+    {
+    }
+
+    private FileServiceAWS(AmazonS3Client? client, string? region, bool ownsClient)
+    {
+        try
+        {
+            ArgumentNullException.ThrowIfNull(client);
+
+            OwnsS3Client = ownsClient;
+            S3Client = client;
+            if (!string.IsNullOrWhiteSpace(region))
+            {
+                RegionSystemName = region;
+                RegionEndpoint = RegionEndpoint.GetBySystemName(region);
+            }
+            TransferUtil = CreateTransferUtility(client);
+
+            IsInitialized = true;
+        }
+        catch
+        {
+            IsInitialized = false;
+        }
+    }
+
+    /// <summary>
+    /// Creates a service that uses the AWS SDK default credential chain: environment variables,
+    /// shared credentials file / SSO profile (AWS_PROFILE), CloudShell, ECS task role, EC2 instance role.
+    /// </summary>
+    /// <param name="region">AWS Region (e.g., eu-west-1). Null or empty lets the SDK resolve it (AWS_REGION, profile).</param>
+    /// <param name="serviceUrl">Optional endpoint override for S3 emulators. When set, path-style addressing is used.</param>
+    public static FileServiceAWS CreateWithDefaultCredentials(string? region, string? serviceUrl = null)
+    {
+        AmazonS3Client? client = null;
+        try
+        {
+            client = new AmazonS3Client(CreateS3Config(region, serviceUrl));
+        }
+        catch
+        {
+            // reported through IsInitialized == false
+        }
+        return new FileServiceAWS(client, region, true);
+    }
+
+    private static AmazonS3Config CreateS3Config(string? region, string? serviceUrl)
+    {
+        var config = new AmazonS3Config();
+        if (!string.IsNullOrWhiteSpace(region))
+            config.RegionEndpoint = RegionEndpoint.GetBySystemName(region);
+        if (!string.IsNullOrWhiteSpace(serviceUrl))
+        {
+            config.ServiceURL = serviceUrl;
+            config.ForcePathStyle = true;
+            if (!string.IsNullOrWhiteSpace(region))
+                config.AuthenticationRegion = region;
+        }
+        return config;
+    }
+
+    private static TransferUtility CreateTransferUtility(AmazonS3Client client)
+    {
+        return new TransferUtility(client, new TransferUtilityConfig
+        {
+            ConcurrentServiceRequests = 10,
+        });
+    }
+
     protected FileServiceAWS() { }
 
     /// <inheritdoc />
@@ -949,7 +1061,10 @@ public class FileServiceAWS : IFileService, IAsyncDisposable
             return OperationResult<string>.Failure("Service not initialized", HttpStatusCode.ServiceUnavailable);
         }
 
-        using var stsClient = new AmazonSecurityTokenServiceClient(AWSCredentials, RegionEndpoint);
+        // AWSCredentials is null when the service uses the default credential chain or an injected S3 client.
+        using var stsClient = AWSCredentials is null
+            ? new AmazonSecurityTokenServiceClient(RegionEndpoint)
+            : new AmazonSecurityTokenServiceClient(AWSCredentials, RegionEndpoint);
         var callerIdentityRequest = new GetCallerIdentityRequest();
         var callerIdentityResponse = await stsClient.GetCallerIdentityAsync(callerIdentityRequest, cancellationToken);
         var accountId = callerIdentityResponse.Account;
@@ -984,7 +1099,8 @@ public class FileServiceAWS : IFileService, IAsyncDisposable
     {
         TransferUtil?.Dispose();
 
-        S3Client?.Dispose();
+        if (OwnsS3Client)
+            S3Client?.Dispose();
 
         await ValueTask.CompletedTask;
 

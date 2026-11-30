@@ -181,16 +181,24 @@ public static class DebugPanelCoordinator
 
     private static async Task EnsureServerRunningAsync(int port)
     {
-        // Use an OS-level named mutex to coordinate across processes
+        // Use an OS-level named mutex to coordinate across processes.
+        // The mutex is thread-affine: it has to be released by the thread that took it. Holding it across an await
+        // (which is what this did) can release it on another thread, which silently fails and leaves it owned
+        // by an idle pool thread, so every later starter of the panel waits out the 3 s timeout.
+        // So take it, start the server and release it in one synchronous block on one pool thread.
         try
         {
-            using var mutex = new AutoMutex($"CrossCloudKit.DebugPanel.{port}", TimeSpan.FromSeconds(3));
-
-            if (!IsPortInUse(port))
+            await Task.Run(() =>
             {
-                _server = new DebugPanelServer();
-                await _server.StartAsync(port);
-            }
+                using var mutex = new AutoMutex($"CrossCloudKit.DebugPanel.{port}", TimeSpan.FromSeconds(3));
+
+                if (IsPortInUse(port))
+                    return;
+
+                var server = new DebugPanelServer();
+                server.StartAsync(port).GetAwaiter().GetResult();
+                _server = server;
+            }).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {

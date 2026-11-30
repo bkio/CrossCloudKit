@@ -144,7 +144,7 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
             throw new ArgumentException("Mutex value cannot be 'master'");
 
         var scopeMutex = new MemoryScopeMutex(memoryService, memoryScope, mutexValue, timeToLive, cancellationToken);
-        await scopeMutex.LockAsync();
+        await scopeMutex.LockAsync().ConfigureAwait(false);
         return scopeMutex;
     }
 
@@ -191,7 +191,7 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(memoryService);
 
         var scopeMutex = new MemoryScopeMutex(memoryService, memoryScope, timeToLive, cancellationToken);
-        await scopeMutex.LockAsync();
+        await scopeMutex.LockAsync().ConfigureAwait(false);
         return scopeMutex;
     }
 
@@ -228,7 +228,8 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
     /// Thrown if <paramref name="mutexValue"/> is <c>"master"</c>.
     /// </exception>
     /// <remarks>
-    /// This method internally calls the asynchronous version and blocks until the mutex is acquired.
+    /// This method internally calls the asynchronous version (on the thread pool, so it cannot deadlock on the caller's
+    /// <see cref="SynchronizationContext"/>) and blocks until the mutex is acquired.
     /// It ensures that only one process or thread can hold a mutex with the same
     /// <paramref name="mutexValue"/> in the same <paramref name="memoryScope"/> at a time.
     /// </remarks>
@@ -237,7 +238,7 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
         IMemoryScope memoryScope,
         string mutexValue,
         TimeSpan timeToLive)
-        => CreateEntityScopeAsync(memoryService, memoryScope, mutexValue, timeToLive).GetAwaiter().GetResult();
+        => Task.Run(() => CreateEntityScopeAsync(memoryService, memoryScope, mutexValue, timeToLive)).GetAwaiter().GetResult();
 
     /// <summary>
     /// Creates and acquires the master mutex for a given memory scope synchronously.
@@ -275,7 +276,7 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
         IMemoryService memoryService,
         IMemoryScope memoryScope,
         TimeSpan timeToLive)
-        => CreateMasterScopeAsync(memoryService, memoryScope, timeToLive).GetAwaiter().GetResult();
+        => Task.Run(() => CreateMasterScopeAsync(memoryService, memoryScope, timeToLive)).GetAwaiter().GetResult();
 
     /// <summary>
     /// Attempts to acquire the lock, retrying until successful or canceled.
@@ -285,10 +286,10 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
         while (!_cancellationToken.IsCancellationRequested)
         {
             var lockResult = _isMasterLock
-                ? await _memoryService.MemoryMutexMasterLock(_memoryScope, _timeToLive, _cancellationToken)
-                : await _memoryService.MemoryMutexLock(_memoryScope, _mutexValue.NotNull(), _timeToLive, _cancellationToken);
+                ? await _memoryService.MemoryMutexMasterLock(_memoryScope, _timeToLive, _cancellationToken).ConfigureAwait(false)
+                : await _memoryService.MemoryMutexLock(_memoryScope, _mutexValue.NotNull(), _timeToLive, _cancellationToken).ConfigureAwait(false);
             if (!lockResult.IsSuccessful)
-                throw new Exception($"Memory service - Lock failed with: {lockResult.ErrorMessage}");
+                throw new Exception($"Memory service - Lock failed with: {lockResult.ErrorMessage} ({(int)lockResult.StatusCode} {lockResult.StatusCode})");
 
             var lockId = lockResult.Data;
             if (lockId != null)
@@ -299,7 +300,7 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
 
             // Backoff before retrying
             // Random is to avoid “thundering herd” contention
-            await Task.Delay(Random.Shared.Next(50, 150), _cancellationToken);
+            await Task.Delay(Random.Shared.Next(50, 150), _cancellationToken).ConfigureAwait(false);
         }
 
         // If we exit the loop, cancellation was requested
@@ -314,12 +315,14 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
         if (_lockId == null)
             return; // No lock to release
 
+        // Releasing must not be cancellable: when the caller's token is already cancelled (the usual reason an operation is
+        // unwinding) a cancelled unlock would leave the lock taken until its TTL expires, stalling everybody else on it.
         var unlockResult = _isMasterLock
-            ? await _memoryService.MemoryMutexMasterUnlock(_memoryScope, _lockId, _cancellationToken)
-            : await _memoryService.MemoryMutexUnlock(_memoryScope, _mutexValue.NotNull(), _lockId, _cancellationToken);
+            ? await _memoryService.MemoryMutexMasterUnlock(_memoryScope, _lockId, CancellationToken.None).ConfigureAwait(false)
+            : await _memoryService.MemoryMutexUnlock(_memoryScope, _mutexValue.NotNull(), _lockId, CancellationToken.None).ConfigureAwait(false);
         if (!unlockResult.IsSuccessful)
         {
-            throw new Exception($"Memory service - Unlock failed with: {unlockResult.ErrorMessage}");
+            throw new Exception($"Memory service - Unlock failed with: {unlockResult.ErrorMessage} ({(int)unlockResult.StatusCode} {unlockResult.StatusCode})");
         }
 
         _lockId = null;
@@ -331,7 +334,8 @@ public sealed class MemoryScopeMutex : IDisposable, IAsyncDisposable
     /// </summary>
     public void Dispose()
     {
-        DisposeAsync().AsTask().GetAwaiter().GetResult();
+        // On the thread pool: never on the caller's synchronization context (see CreateEntityScope).
+        Task.Run(() => DisposeAsync().AsTask()).GetAwaiter().GetResult();
     }
 }
 

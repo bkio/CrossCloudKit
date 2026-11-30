@@ -273,28 +273,37 @@ public static class FileSystemUtilities
             FileShare.None,
             bufferSize: 4096,
             FileOptions.WriteThrough);
-        await fs.WriteAsync(bytes, cancellationToken);
-        await fs.FlushAsync(cancellationToken);       // flush .NET buffers
+        await fs.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+        await fs.FlushAsync(cancellationToken).ConfigureAwait(false);       // flush .NET buffers
         fs.Flush(true);   // flush OS buffers to disk
     }
 
     /// <summary>
     /// Writes the specified content to a file and ensures it is fully flushed to disk.
-    /// This is a synchronous wrapper around <see cref="WriteToFileEnsureWrittenToDisk"/>.
+    /// Synchronous, start to finish: it never waits for another thread, a continuation or the thread pool.
     /// </summary>
     /// <param name="content">The string content to write to the file.</param>
     /// <param name="filePath">The full path of the file to write.</param>
     /// <remarks>
-    /// This method blocks the calling thread until the write operation is complete.
-    /// It ensures that both .NET buffers and OS buffers are flushed to disk for durability.
+    /// This used to be <c>WriteToFileEnsureWrittenToDiskAsync(...).Wait()</c>. It is called while holding thread-affine OS
+    /// mutexes (<c>MemoryServiceBasic</c>, <c>PubSubServiceBasic</c>, <c>VectorServiceBasic</c>), and the async write
+    /// needs a free pool thread / the caller's synchronization context to finish. When every thread that could run it was
+    /// itself waiting for that mutex, nothing could finish (the "N concurrent writers hang" failure).
+    /// A critical section must not depend on anybody else making progress, so this does plain blocking I/O.
     /// </remarks>
     /// <exception cref="IOException">Thrown if an I/O error occurs.</exception>
-    /// <exception cref="AggregateException">
-    /// Thrown if the underlying asynchronous operation throws an exception.
-    /// </exception>
     public static void WriteToFileEnsureWrittenToDisk(string content, string filePath)
     {
-        WriteToFileEnsureWrittenToDiskAsync(content, filePath, CancellationToken.None).Wait();
+        var bytes = Encoding.UTF8.GetBytes(content);
+        using var fs = new FileStream(
+            filePath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 4096,
+            FileOptions.WriteThrough);
+        fs.Write(bytes, 0, bytes.Length);
+        fs.Flush(true); // flush .NET buffers and OS buffers to disk
     }
 
     /// <summary>

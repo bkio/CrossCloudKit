@@ -128,6 +128,69 @@ public class DatabaseServiceAWSIntegrationTests : DatabaseServiceTestBase
         }
     }
 
+    private static IAmazonDynamoDB GetOwnedClient(DatabaseServiceAWS service) =>
+        (IAmazonDynamoDB)typeof(DatabaseServiceAWS)
+            .GetField("_dynamoDbClient", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(service)!;
+
+    [RetryFact(3, 100)]
+    public void ClientsCreatedByTheService_ShouldUseStandardRetryModeWithFifteenAttempts()
+    {
+        // No request is sent: only the configuration of the clients the service builds for itself is checked.
+        var memory = new MemoryServiceBasic();
+        var services = new[]
+        {
+            new DatabaseServiceAWS("AKIAEXAMPLEEXAMPLE", "secretsecretsecretsecret", "eu-west-1", memory),
+            new DatabaseServiceAWS("http://localhost:8000", memory),
+            new DatabaseServiceAWS(new Amazon.Runtime.BasicAWSCredentials("a", "b"), "eu-west-1", memory),
+            DatabaseServiceAWS.CreateWithDefaultCredentials("eu-west-1", memory)
+        };
+        foreach (var service in services)
+        {
+            using (service)
+            {
+                service.IsInitialized.Should().BeTrue();
+                var config = GetOwnedClient(service).Config;
+                config.RetryMode.Should().Be(Amazon.Runtime.RequestRetryMode.Standard);
+                config.MaxErrorRetry.Should().Be(14, "1 try + 14 retries; the SDK default is 10");
+            }
+        }
+    }
+
+    [RetryFact(3, 100)]
+    public void AClientInjectedByTheCaller_ShouldKeepTheCallersRetryConfiguration()
+    {
+        using var client = new AmazonDynamoDBClient("none", "none", new AmazonDynamoDBConfig
+        {
+            ServiceURL = "http://localhost:8000",
+            RetryMode = Amazon.Runtime.RequestRetryMode.Adaptive,
+            MaxErrorRetry = 2
+        });
+        using var service = new DatabaseServiceAWS(client, new MemoryServiceBasic());
+
+        var config = GetOwnedClient(service).Config;
+        config.RetryMode.Should().Be(Amazon.Runtime.RequestRetryMode.Adaptive);
+        config.MaxErrorRetry.Should().Be(2);
+    }
+
+    [RetryFact(3, 1000)]
+    public async Task AFailedDynamoDbRequest_ShouldReturnTheExceptionTypeAwsErrorCodeAndRequestId()
+    {
+        var url = GetLocalUrl();
+        if (url == null) return;
+
+        using var service = new DatabaseServiceAWS(url, new MemoryServiceBasic());
+
+        // A table name DynamoDB rejects (spaces and '!' are not allowed): the service answers with a ValidationException.
+        var result = await service.PutItemAsync("not a valid table name!", new DbKey("Id", "k"), new JObject { ["a"] = 1 });
+
+        result.IsSuccessful.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("AmazonDynamoDBException");
+        result.ErrorMessage.Should().Contain("AWS ErrorCode=ValidationException");
+        result.ErrorMessage.Should().MatchRegex(@"RequestId=\S+", "AWS support needs the request id");
+        result.ErrorMessage.Should().Contain("StatusCode=400");
+    }
+
     [RetryFact(3, 5000)]
     public async Task DatabaseServiceAWS_WithTableNamePrefix_ShouldPrefixEveryDynamoDbTableIncludingTheSystemTable()
     {

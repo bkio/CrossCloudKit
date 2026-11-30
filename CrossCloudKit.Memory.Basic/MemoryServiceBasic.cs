@@ -62,33 +62,34 @@ public sealed class MemoryServiceBasic : IMemoryService
         TimeSpan timeToLive,
         CancellationToken cancellationToken = default)
     {
-        return InternalMemoryMutexLock(memoryScope, mutexValue, timeToLive, false);
+        return InternalMemoryMutexLock(memoryScope, mutexValue, timeToLive, false, cancellationToken);
     }
 
     /// <inheritdoc />
     public Task<OperationResult<string?>> MemoryMutexMasterLock(IMemoryScope memoryScope, TimeSpan timeToLive,
         CancellationToken cancellationToken = default)
     {
-        return InternalMemoryMutexLock(memoryScope, "master", timeToLive, true);
+        return InternalMemoryMutexLock(memoryScope, "master", timeToLive, true, cancellationToken);
     }
 
-    private Task<OperationResult<string?>> InternalMemoryMutexLock(
+    private async Task<OperationResult<string?>> InternalMemoryMutexLock(
         IMemoryScope memoryScope,
         string mutexValue,
         TimeSpan timeToLive,
-        bool isCalledFromMasterLock)
+        bool isCalledFromMasterLock,
+        CancellationToken cancellationToken)
     {
         if (!IsInitialized)
-            return Task.FromResult(OperationResult<string?>.Failure("Service connection is not initialized", HttpStatusCode.ServiceUnavailable));
+            return OperationResult<string?>.Failure("Service connection is not initialized", HttpStatusCode.ServiceUnavailable);
 
         if (string.IsNullOrEmpty(mutexValue))
-            return Task.FromResult(OperationResult<string?>.Failure("Mutex value is empty", HttpStatusCode.BadRequest));
+            return OperationResult<string?>.Failure("Mutex value is empty", HttpStatusCode.BadRequest);
 
         if (!isCalledFromMasterLock && mutexValue.Equals("master", StringComparison.CurrentCultureIgnoreCase))
-            return Task.FromResult(OperationResult<string?>.Failure("Mutex value cannot be 'master'", HttpStatusCode.BadRequest));
+            return OperationResult<string?>.Failure("Mutex value cannot be 'master'", HttpStatusCode.BadRequest);
 
         if (timeToLive <= TimeSpan.Zero)
-            return Task.FromResult(OperationResult<string?>.Failure("Time to live must be positive", HttpStatusCode.BadRequest));
+            return OperationResult<string?>.Failure("Time to live must be positive", HttpStatusCode.BadRequest);
 
         // Use a prefixed key similar to Redis implementation
         var compiledScope = memoryScope.Compile();
@@ -99,17 +100,18 @@ public sealed class MemoryServiceBasic : IMemoryService
 
         try
         {
-            var mutexWrapper = CreateMutex(compiledScope);
-            if (!mutexWrapper.IsSuccessful)
-                return Task.FromResult(OperationResult<string?>.Failure($"Failed to create mutex: {mutexWrapper.ErrorMessage}", HttpStatusCode.InternalServerError));
-            using var mutex = mutexWrapper.Data;
+            // Waiting for other tasks of this process is awaited (no thread is parked on the OS mutex for it).
+            using var scopeLock = await ScopeLock.EnterAsync(GetMutexName(compiledScope), cancellationToken).ConfigureAwait(false);
+
+            // From here to the end of the method there is no await: the OS mutex is thread-affine (see ScopeLock).
+            scopeLock.AcquireOsMutex();
 
             var mutexData = GetOrCreateMutexData(compiledScope);
 
             // If the master lock is acquired, return immediately
             if (!isCalledFromMasterLock && mutexData.ContainsKey("master"))
             {
-                return Task.FromResult(OperationResult<string?>.Success(null));
+                return OperationResult<string?>.Success(null);
             }
 
             // Check if mutex already exists and is not expired
@@ -128,7 +130,7 @@ public sealed class MemoryServiceBasic : IMemoryService
                 }
                 else if (!isExistingMutexSameOwner)
                 {
-                    return Task.FromResult(OperationResult<string?>.Success(null)); // Lock already taken
+                    return OperationResult<string?>.Success(null); // Lock already taken
                 }
             }
 
@@ -165,11 +167,15 @@ public sealed class MemoryServiceBasic : IMemoryService
             _expirationTimers[key] = timer;
             SaveMutexData(compiledScope, mutexData);
 
-            return Task.FromResult(OperationResult<string?>.Success(lockId));
+            return OperationResult<string?>.Success(lockId);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<string?>.Failure($"Failed to acquire mutex lock: {ex.Message}", HttpStatusCode.InternalServerError));
+            return OperationResult<string?>.Failure($"Failed to acquire mutex lock: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -180,51 +186,54 @@ public sealed class MemoryServiceBasic : IMemoryService
         string lockId,
         CancellationToken cancellationToken = default)
     {
-        return InternalMemoryMutexUnlock(memoryScope, mutexValue, lockId, false);
+        return InternalMemoryMutexUnlock(memoryScope, mutexValue, lockId, false, cancellationToken);
     }
 
     /// <inheritdoc />
     public Task<OperationResult<bool>> MemoryMutexMasterUnlock(IMemoryScope memoryScope, string lockId, CancellationToken cancellationToken = default)
     {
-        return InternalMemoryMutexUnlock(memoryScope, "master", lockId, true);
+        return InternalMemoryMutexUnlock(memoryScope, "master", lockId, true, cancellationToken);
     }
 
-    private Task<OperationResult<bool>> InternalMemoryMutexUnlock(
+    private async Task<OperationResult<bool>> InternalMemoryMutexUnlock(
         IMemoryScope memoryScope,
         string mutexValue,
         string lockId,
-        bool isCalledFromMasterUnlock)
+        bool isCalledFromMasterUnlock,
+        CancellationToken cancellationToken)
     {
         if (!IsInitialized)
-            return Task.FromResult(OperationResult<bool>.Failure("Service is not initialized", HttpStatusCode.ServiceUnavailable));
+            return OperationResult<bool>.Failure("Service is not initialized", HttpStatusCode.ServiceUnavailable);
 
         if (string.IsNullOrEmpty(mutexValue))
-            return Task.FromResult(OperationResult<bool>.Failure("Mutex value is empty", HttpStatusCode.BadRequest));
+            return OperationResult<bool>.Failure("Mutex value is empty", HttpStatusCode.BadRequest);
 
         if (!isCalledFromMasterUnlock && mutexValue.Equals("master", StringComparison.CurrentCultureIgnoreCase))
-            return Task.FromResult(OperationResult<bool>.Failure("Mutex value cannot be 'master'", HttpStatusCode.BadRequest));
+            return OperationResult<bool>.Failure("Mutex value cannot be 'master'", HttpStatusCode.BadRequest);
 
         if (string.IsNullOrEmpty(lockId))
-            return Task.FromResult(OperationResult<bool>.Failure("Lock ID is required", HttpStatusCode.BadRequest));
+            return OperationResult<bool>.Failure("Lock ID is required", HttpStatusCode.BadRequest);
 
         var compiledScope = memoryScope.Compile();
         var key = $"{compiledScope}:{mutexValue}";
 
         try
         {
-            var mutexWrapper = CreateMutex(compiledScope);
-            if (!mutexWrapper.IsSuccessful)
-                return Task.FromResult(OperationResult<bool>.Failure($"Failed to create mutex: {mutexWrapper.ErrorMessage}", mutexWrapper.StatusCode));
-            using var mutex = mutexWrapper.Data;
+            // Releasing a lock must not be skipped because the caller's token is already cancelled
+            // (a lock that is not released stays taken until its TTL expires), so the gate wait ignores the token.
+            using var scopeLock = await ScopeLock.EnterAsync(GetMutexName(compiledScope), CancellationToken.None).ConfigureAwait(false);
+
+            // From here to the end of the method there is no await: the OS mutex is thread-affine (see ScopeLock).
+            scopeLock.AcquireOsMutex();
 
             var mutexData = GetOrCreateMutexData(compiledScope);
 
             // Check if the lock exists and matches the provided lock ID
             if (!mutexData.TryGetValue(mutexValue, out var existingLock))
-                return Task.FromResult(OperationResult<bool>.Success(false));
+                return OperationResult<bool>.Success(false);
 
             if (existingLock.LockId != lockId)
-                return Task.FromResult(OperationResult<bool>.Success(false));
+                return OperationResult<bool>.Success(false);
 
             // Remove the lock
             mutexData.Remove(mutexValue);
@@ -232,15 +241,15 @@ public sealed class MemoryServiceBasic : IMemoryService
 
             // Cancel expiration timer
             if (!_expirationTimers.TryRemove(key, out var timer))
-                return Task.FromResult(OperationResult<bool>.Success(true));
+                return OperationResult<bool>.Success(true);
 
             timer.Dispose();
 
-            return Task.FromResult(OperationResult<bool>.Success(true));
+            return OperationResult<bool>.Success(true);
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<bool>.Failure($"Failed to release mutex lock: {ex.Message}", HttpStatusCode.InternalServerError));
+            return OperationResult<bool>.Failure($"Failed to release mutex lock: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -300,7 +309,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<IReadOnlyCollection<string>>.Failure($"Failed to scan memory scopes: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyCollection<string>>.Failure($"Failed to scan memory scopes: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -366,7 +375,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<bool>.Failure($"Failed to set expiration: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<bool>.Failure($"Failed to set expiration: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -396,7 +405,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<TimeSpan?>.Failure($"Failed to get expiration time: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<TimeSpan?>.Failure($"Failed to get expiration time: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -446,7 +455,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"Failed to set key values: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"Failed to set key values: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -514,7 +523,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<(bool newlySet, Primitive? value)>.Failure($"Failed to set key value conditionally: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<(bool newlySet, Primitive? value)>.Failure($"Failed to set key value conditionally: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -543,7 +552,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<Primitive?>.Failure($"Failed to get key value: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<Primitive?>.Failure($"Failed to get key value: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -587,7 +596,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<Dictionary<string, Primitive>>.Failure($"Failed to get key values: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<Dictionary<string, Primitive>>.Failure($"Failed to get key values: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -615,7 +624,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<Dictionary<string, Primitive>>.Failure($"Failed to get all key values: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<Dictionary<string, Primitive>>.Failure($"Failed to get all key values: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -657,7 +666,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"Failed to delete key: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"Failed to delete key: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -702,7 +711,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"Failed to delete all keys: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"Failed to delete all keys: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -729,7 +738,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<ReadOnlyCollection<string>>.Failure($"Failed to get keys: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<ReadOnlyCollection<string>>.Failure($"Failed to get keys: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -756,7 +765,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<long>.Failure($"Failed to get keys count: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<long>.Failure($"Failed to get keys count: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -811,7 +820,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<Dictionary<string, long>>.Failure($"Failed to increment key values: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<Dictionary<string, long>>.Failure($"Failed to increment key values: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -855,7 +864,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<long>.Failure($"Failed to increment key value: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<long>.Failure($"Failed to increment key value: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -911,7 +920,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"Failed to push to list tail: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"Failed to push to list tail: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -965,7 +974,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"Failed to push to list head: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"Failed to push to list head: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1022,7 +1031,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<Primitive[]>.Failure($"Failed to push to list tail if values not exist: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<Primitive[]>.Failure($"Failed to push to list tail if values not exist: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1069,7 +1078,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<Primitive?>.Failure($"Failed to pop last element from list: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<Primitive?>.Failure($"Failed to pop last element from list: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1114,7 +1123,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<Primitive?>.Failure($"Failed to pop first element from list: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<Primitive?>.Failure($"Failed to pop first element from list: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1166,7 +1175,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<IEnumerable<Primitive?>>.Failure($"Failed to remove elements from list: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IEnumerable<Primitive?>>.Failure($"Failed to remove elements from list: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1201,7 +1210,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<ReadOnlyCollection<Primitive>>.Failure($"Failed to get all elements of list: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<ReadOnlyCollection<Primitive>>.Failure($"Failed to get all elements of list: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -1247,7 +1256,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"Failed to empty list: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"Failed to empty list: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1311,7 +1320,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"Failed to empty list and sublists: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"Failed to empty list and sublists: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1341,7 +1350,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<long>.Failure($"Failed to get list size: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<long>.Failure($"Failed to get list size: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -1372,7 +1381,7 @@ public sealed class MemoryServiceBasic : IMemoryService
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<bool>.Failure($"Failed to check if list contains value: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<bool>.Failure($"Failed to check if list contains value: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -1424,19 +1433,28 @@ public sealed class MemoryServiceBasic : IMemoryService
         await Task.CompletedTask;
     }
 
-    private static OperationResult<AutoMutex> CreateMutex(string scope)
-    {
-        // Create a safe mutex name from the scope
-        var mutexName = "CrossCloudKit.Memory.Basic." + Convert.ToBase64String(Encoding.UTF8.GetBytes(scope))
+    /// <summary>Name of the machine-wide named OS mutex that guards one scope's files.</summary>
+    private static string GetMutexName(string scope)
+        => "CrossCloudKit.Memory.Basic." + Convert.ToBase64String(Encoding.UTF8.GetBytes(scope))
             .Replace('/', '_').Replace('+', '-').Replace("=", "");
 
+    /// <summary>
+    /// Enters the scope's critical section on the calling thread (in-process gate, then the OS mutex).
+    /// Synchronous callers only; the returned lock must be disposed on the same thread and never held across an await.
+    /// </summary>
+    private static OperationResult<ScopeLock> CreateMutex(string scope)
+    {
+        ScopeLock? scopeLock = null;
         try
         {
-            return OperationResult<AutoMutex>.Success(new AutoMutex(mutexName));
+            scopeLock = ScopeLock.Enter(GetMutexName(scope));
+            scopeLock.AcquireOsMutex();
+            return OperationResult<ScopeLock>.Success(scopeLock);
         }
         catch (Exception e)
         {
-            return OperationResult<AutoMutex>.Failure($"Failed to create mutex: {e.Message}", HttpStatusCode.InternalServerError);
+            scopeLock?.Dispose();
+            return OperationResult<ScopeLock>.Failure($"Failed to create mutex: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 

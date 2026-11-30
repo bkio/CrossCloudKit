@@ -80,7 +80,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceBasic->Constructor: {e.Message} \n Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceBasic->Constructor: {e.Describe()} \n Trace: {e.StackTrace}");
             _initializationSucceed = false;
         }
     }
@@ -163,7 +163,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<bool>.Failure($"WriteItemToFileAsync has failed with: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"WriteItemToFileAsync has failed with: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -463,7 +463,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"DatabaseServiceBasic->ItemExistsAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"DatabaseServiceBasic->ItemExistsAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -493,7 +493,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->GetItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->GetItemAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -529,7 +529,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<IReadOnlyList<JObject>>.Failure($"DatabaseServiceBasic->GetItemsAsync: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<JObject>>.Failure($"DatabaseServiceBasic->GetItemsAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -613,7 +613,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->DeleteItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->DeleteItemAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -738,7 +738,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->AddElementsToArrayAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->AddElementsToArrayAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -818,7 +818,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->RemoveElementsFromArrayAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->RemoveElementsFromArrayAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -906,7 +906,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<double>.Failure($"DatabaseServiceBasic->IncrementAttributeAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<double>.Failure($"DatabaseServiceBasic->IncrementAttributeAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -938,7 +938,8 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
             {
                 try
                 {
-                    var item = ReadItemFromFileAsync(filePath, cancellationToken).Result;
+                    // Never block on the read: .Result here parked a thread per scan while the read's continuation needed a thread.
+                    var item = await ReadItemFromFileAsync(filePath, cancellationToken).ConfigureAwait(false);
                     if (item == null) continue;
 
                     // Try to extract the key from the filename
@@ -977,7 +978,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>.Failure($"DatabaseServiceBasic->InternalScanTableUnsafeAsync: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>.Failure($"DatabaseServiceBasic->InternalScanTableUnsafeAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1019,7 +1020,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>?, IReadOnlyList<JObject>, string?, long?)>.Failure(
-                $"DatabaseServiceBasic->ScanTablePaginatedAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceBasic->ScanTablePaginatedAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1052,7 +1053,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>.Failure(
-                $"DatabaseServiceBasic->ScanTableWithFilterAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceBasic->ScanTableWithFilterAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1095,7 +1096,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>?, IReadOnlyList<JObject>, string?, long?)>.Failure(
-                $"DatabaseServiceBasic->ScanTableWithFilterPaginatedAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceBasic->ScanTableWithFilterPaginatedAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1121,7 +1122,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<IReadOnlyList<string>>.Failure($"DatabaseServiceBasic->GetTableNamesAsync: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<IReadOnlyList<string>>.Failure($"DatabaseServiceBasic->GetTableNamesAsync: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -1148,7 +1149,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
                 }
                 catch (UnauthorizedAccessException ex)
                 {
-                    return OperationResult<bool>.Failure($"Access denied when deleting table directory: {ex.Message}",
+                    return OperationResult<bool>.Failure($"Access denied when deleting table directory: {ex.Describe()}",
                         HttpStatusCode.Forbidden);
                 }
                 catch (DirectoryNotFoundException)
@@ -1158,7 +1159,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
                 }
                 catch (IOException ex)
                 {
-                    return OperationResult<bool>.Failure($"I/O error when deleting table directory: {ex.Message}",
+                    return OperationResult<bool>.Failure($"I/O error when deleting table directory: {ex.Describe()}",
                         HttpStatusCode.Conflict);
                 }
                 return OperationResult<bool>.Success(true);
@@ -1186,7 +1187,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"DatabaseServiceBasic->DropTableAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"DatabaseServiceBasic->DropTableAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1282,7 +1283,7 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->PutOrUpdateItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceBasic->PutOrUpdateItemAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 

@@ -6,6 +6,7 @@ using CrossCloudKit.Interfaces;
 using CrossCloudKit.Interfaces.Classes;
 using CrossCloudKit.Interfaces.Enums;
 using CrossCloudKit.Interfaces.Records;
+using CrossCloudKit.Memory.Tests.Common;
 using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using CrossCloudKit.Utilities.Common;
@@ -1841,6 +1842,183 @@ public abstract class DatabaseServiceTestBase
             if (service is IDisposable disposable)
                 disposable.Dispose();
         }
+    }
+
+    // ---- ReflectiveForms-style "new entity" writes: the call pattern of RF's EntityRepositoryService.PutOneAsync ----
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_FreshTables_8Writers_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(8, freshTables: true);
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_FreshTables_16Writers_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(16, freshTables: true);
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_FreshTables_32Writers_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(32, freshTables: true);
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_ExistingTables_8Writers_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(8, freshTables: false);
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_ExistingTables_16Writers_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(16, freshTables: false);
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_ExistingTables_32Writers_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(32, freshTables: false);
+
+    // The same, on a host that has only 4 threads for continuations (a container with a small CPU quota, a UI/ASP.NET-classic
+    // context, a test runner with few workers). With more writers than threads, any lock path that blocks a thread while waiting
+    // for something that needs another one of those threads deadlocks. It does so deterministically here; on a real pool it
+    // shows up as "0 of 64 completed" for minutes (the pool adds threads slowly).
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_FreshTables_8Writers_On4Threads_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(8, freshTables: true, limitedThreads: 4);
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_FreshTables_16Writers_On4Threads_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(16, freshTables: true, limitedThreads: 4);
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_FreshTables_32Writers_On4Threads_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(32, freshTables: true, limitedThreads: 4);
+
+    [RetryFact(2, 100)]
+    public Task RfNewEntityUpserts_ExistingTables_16Writers_On4Threads_ShouldCompleteAndMatchSequential() => RfNewEntityUpsertsAsync(16, freshTables: false, limitedThreads: 4);
+
+    /// <summary>
+    /// Mimics what ReflectiveForms does per new entity (EntityRepositoryService.PutOneAsync):
+    /// IncrementAttribute on one global counter (table "indexes", key "last_entity_index") to allocate the id,
+    /// the caller's own entity mutex on that id (held across the database calls), PutItem on the entity table,
+    /// UpdateItem (upsert) on "&lt;entity&gt;-peek-overview", then a GetItem. N writers run at once, with distinct ids.
+    /// With <paramref name="freshTables"/> none of the tables exist yet when the writers start (first writes create them).
+    /// With <paramref name="limitedThreads"/> &gt; 0 the concurrent writers run on a context that has only that many threads.
+    /// Asserts: completes within 30 s; ids are exactly 1..N; every row is intact; and the rows equal a sequential run (N = 1 at a time).
+    /// </summary>
+    private async Task RfNewEntityUpsertsAsync(int writers, bool freshTables, int limitedThreads = 0)
+    {
+        var service = CreateDatabaseService();
+        var baseName = GetTestTableName();
+        var runs = new[]
+        {
+            (Tables: new RfTables(baseName + "-seq"), Concurrent: false),
+            (Tables: new RfTables(baseName + "-conc"), Concurrent: true)
+        };
+        var callerMutexScope = new MemoryScopeLambda("rf-style-caller-mutex-" + Guid.NewGuid().ToString("N"));
+
+        async Task<int> WriteNewEntityAsync(RfTables tables, int writerNo)
+        {
+            var increment = await service.IncrementAttributeAsync(
+                tables.Indexes, new DbKey("Id", "last_entity_index"), "last", 1.0);
+            increment.IsSuccessful.Should().BeTrue($"increment (writer {writerNo}): {increment.ErrorMessage}");
+            var newId = (int)increment.Data;
+
+            await using var callerMutex = await MemoryScopeMutex.CreateEntityScopeAsync(
+                ((DatabaseServiceBase)service).MemoryService, callerMutexScope, $"Id:{newId}", TimeSpan.FromMinutes(1));
+
+            var idKey = new DbKey("Id", newId);
+            var put = await service.PutItemAsync(
+                tables.Entity, idKey,
+                new JObject { ["Id"] = newId, ["Title"] = $"entity-{writerNo}", ["Tags"] = new JArray(1, 2, 3), ["Writer"] = writerNo },
+                DbReturnItemBehavior.ReturnNewValues);
+            put.IsSuccessful.Should().BeTrue($"put entity {newId} (writer {writerNo}): {put.ErrorMessage}");
+
+            var peek = await service.UpdateItemAsync(
+                tables.Peek, idKey, new JObject { ["Title"] = $"entity-{writerNo}", ["Writer"] = writerNo });
+            peek.IsSuccessful.Should().BeTrue($"update peek {newId} (writer {writerNo}): {peek.ErrorMessage}");
+
+            var get = await service.GetItemAsync(tables.Entity, idKey);
+            get.IsSuccessful.Should().BeTrue($"get entity {newId} (writer {writerNo}): {get.ErrorMessage}");
+            get.Data.Should().NotBeNull();
+            return newId;
+        }
+
+        async Task<(List<int> Ids, List<string> EntityRows, List<string> PeekRows, double Counter)> ReadBackAsync(RfTables tables)
+        {
+            var entity = await service.ScanTableAsync(tables.Entity);
+            entity.IsSuccessful.Should().BeTrue(entity.ErrorMessage);
+            var peek = await service.ScanTableAsync(tables.Peek);
+            peek.IsSuccessful.Should().BeTrue(peek.ErrorMessage);
+            var counter = await service.GetItemAsync(tables.Indexes, new DbKey("Id", "last_entity_index"));
+            counter.IsSuccessful.Should().BeTrue(counter.ErrorMessage);
+
+            static string WithoutId(JObject item)
+            {
+                var copy = new JObject(item);
+                copy.Remove("Id");
+                return copy.ToString(Newtonsoft.Json.Formatting.None);
+            }
+
+            return (
+                entity.Data.Items.Select(i => (int)i["Id"]!).OrderBy(i => i).ToList(),
+                entity.Data.Items.Select(WithoutId).OrderBy(s => s, StringComparer.Ordinal).ToList(),
+                peek.Data.Items.Select(WithoutId).OrderBy(s => s, StringComparer.Ordinal).ToList(),
+                counter.Data!["last"]!.Value<double>());
+        }
+
+        try
+        {
+            var results = new List<(List<int> Ids, List<string> EntityRows, List<string> PeekRows, double Counter)>();
+            foreach (var (tables, concurrent) in runs)
+            {
+                if (!freshTables)
+                {
+                    // Tables already exist: one entity is written first, and then removed from the comparison by writing N more.
+                    await WriteNewEntityAsync(tables, -1);
+                }
+
+                var completed = 0;
+                if (concurrent)
+                {
+                    async Task WriteOneAsync(int writerNo)
+                    {
+                        await WriteNewEntityAsync(tables, writerNo);
+                        Interlocked.Increment(ref completed);
+                    }
+                    using var limitedContext = limitedThreads > 0 ? new LimitedThreadSyncContext(limitedThreads) : null;
+                    // On a limited context every writer is its own work item, so up to `limitedThreads` of them run at the same time.
+                    var work = Task.WhenAll(Enumerable.Range(0, writers).Select(writerNo =>
+                        limitedContext != null ? limitedContext.RunAsync(() => WriteOneAsync(writerNo)) : WriteOneAsync(writerNo)));
+                    try { await work.WaitAsync(TimeSpan.FromSeconds(30)); }
+                    catch (TimeoutException)
+                    {
+                        throw new TimeoutException($"{writers} concurrent RF-style writers{(limitedThreads > 0 ? $" on {limitedThreads} threads" : "")} did not finish in 30 s: {Volatile.Read(ref completed)}/{writers} completed.");
+                    }
+                }
+                else
+                {
+                    for (var writerNo = 0; writerNo < writers; writerNo++)
+                        await WriteNewEntityAsync(tables, writerNo);
+                }
+
+                results.Add(await ReadBackAsync(tables));
+            }
+
+            var (sequential, concurrentResult) = (results[0], results[1]);
+            var expectedCount = writers + (freshTables ? 0 : 1);
+            concurrentResult.Ids.Should().Equal(Enumerable.Range(1, expectedCount), "ids must be exactly 1..N, none duplicated or skipped");
+            concurrentResult.Counter.Should().Be(expectedCount);
+            concurrentResult.Ids.Should().Equal(sequential.Ids);
+            concurrentResult.EntityRows.Should().Equal(sequential.EntityRows);
+            concurrentResult.PeekRows.Should().Equal(sequential.PeekRows);
+        }
+        finally
+        {
+            // Best-effort and bounded, on its own pool task: if the writers deadlocked, the lock they hold is also the one the cleanup
+            // needs, and an unbounded cleanup would turn a failed test into a test run that never ends.
+            var cleanup = Task.Run(async () =>
+            {
+                foreach (var (tables, _) in runs)
+                {
+                    await CleanupDatabaseAsync(tables.Entity);
+                    await CleanupDatabaseAsync(tables.Peek);
+                    await CleanupDatabaseAsync(tables.Indexes);
+                }
+                if (service is IDisposable disposable)
+                    disposable.Dispose();
+            });
+            await Task.WhenAny(cleanup, Task.Delay(TimeSpan.FromSeconds(15)));
+        }
+    }
+
+    private sealed record RfTables(string Entity)
+    {
+        public string Peek => Entity + "-peek-overview";
+        public string Indexes => Entity + "-indexes";
     }
 
     [RetryFact(3, 5000)]

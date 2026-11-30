@@ -95,12 +95,15 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
 
             _dynamoDbClient = new AmazonDynamoDBClient(
                 new Amazon.Runtime.BasicAWSCredentials(accessKey, secretKey),
-                Amazon.RegionEndpoint.GetBySystemName(region));
+                ApplyRetryDefaults(new AmazonDynamoDBConfig
+                {
+                    RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(region)
+                }));
             _initializationSucceed = true;
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceAWS->Constructor: {e.Message}, Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceAWS->Constructor: {DescribeException(e)}, Trace: {e.StackTrace}");
             _initializationSucceed = false;
         }
     }
@@ -121,15 +124,15 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         _ownsClient = true;
         try
         {
-            _dynamoDbClient = new AmazonDynamoDBClient("none", "none", new AmazonDynamoDBConfig
+            _dynamoDbClient = new AmazonDynamoDBClient("none", "none", ApplyRetryDefaults(new AmazonDynamoDBConfig
             {
                 ServiceURL = serviceUrl
-            });
+            }));
             _initializationSucceed = true;
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceAWS->Constructor: {e.Message}, Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceAWS->Constructor: {DescribeException(e)}, Trace: {e.StackTrace}");
             _initializationSucceed = false;
         }
     }
@@ -162,7 +165,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceAWS->Constructor: {e.Message}, Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceAWS->Constructor: {DescribeException(e)}, Trace: {e.StackTrace}");
             _initializationSucceed = false;
         }
     }
@@ -218,14 +221,48 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceAWS->CreateWithDefaultCredentials: {e.Message}, Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceAWS->CreateWithDefaultCredentials: {DescribeException(e)}, Trace: {e.StackTrace}");
         }
         return new DatabaseServiceAWS(client, true, memoryService, null);
     }
 
+    /// <summary>
+    /// Retries per request (so 15 attempts) for clients this service creates itself. The SDK default is 10.
+    /// </summary>
+    private const int MaxErrorRetry = 14;
+
+    /// <summary>
+    /// Clients created by this service use the SDK's <i>standard</i> retry mode (exponential backoff with jitter capped at 20 s,
+    /// a retry-quota circuit breaker, retries on throttling, 5xx and transient network errors) with <see cref="MaxErrorRetry"/> retries,
+    /// so one dropped connection or throttled request does not fail a write that a retry would complete. The mode is set
+    /// explicitly because the SDK lets <c>AWS_RETRY_MODE</c> / the shared config file switch it to legacy or adaptive.
+    /// A client injected by the caller keeps the caller's configuration.
+    /// </summary>
+    private static AmazonDynamoDBConfig ApplyRetryDefaults(AmazonDynamoDBConfig config)
+    {
+        config.RetryMode = Amazon.Runtime.RequestRetryMode.Standard;
+        config.MaxErrorRetry = MaxErrorRetry;
+        return config;
+    }
+
+    /// <summary>
+    /// Real exception type and message and, for errors that come from DynamoDB, the service error code, HTTP status and request id
+    /// (the id AWS support needs to find the request). Used by every failure path of this service.
+    /// </summary>
+    private static string DescribeException(Exception exception)
+    {
+        var text = exception.Describe();
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            if (current is Amazon.Runtime.AmazonServiceException aws)
+                return $"{text} [AWS ErrorCode={aws.ErrorCode}, StatusCode={(int)aws.StatusCode}, RequestId={aws.RequestId}]";
+        }
+        return text;
+    }
+
     private static AmazonDynamoDBConfig CreateConfig(string? region, string? serviceUrl)
     {
-        var config = new AmazonDynamoDBConfig();
+        var config = ApplyRetryDefaults(new AmazonDynamoDBConfig());
         if (!string.IsNullOrWhiteSpace(region))
             config.RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(region);
         if (!string.IsNullOrWhiteSpace(serviceUrl))
@@ -299,7 +336,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<Table>.Failure($"Exception occured in CreateTableAsync: {e}",  HttpStatusCode.InternalServerError);
+            return OperationResult<Table>.Failure($"Exception occured in CreateTableAsync: {DescribeException(e)}",  HttpStatusCode.InternalServerError);
         }
     }
 
@@ -373,7 +410,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<Table>.Failure($"Exception occured in TryToGetAndLoadExistingTableAsync: {e}", HttpStatusCode.InternalServerError);
+            return OperationResult<Table>.Failure($"Exception occured in TryToGetAndLoadExistingTableAsync: {DescribeException(e)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -550,7 +587,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"DatabaseServiceAWS->ItemExistsAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"DatabaseServiceAWS->ItemExistsAsync: {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -596,7 +633,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->GetItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->GetItemAsync: {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -632,7 +669,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<IReadOnlyList<JObject>>.Failure($"DatabaseServiceAWS->GetItemsAsync: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<JObject>>.Failure($"DatabaseServiceAWS->GetItemsAsync: {DescribeException(e)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -711,11 +748,11 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (ConditionalCheckFailedException e)
         {
-            return OperationResult<JObject?>.Failure($"Condition check failed: {e.Message}", HttpStatusCode.PreconditionFailed);
+            return OperationResult<JObject?>.Failure($"Condition check failed: {DescribeException(e)}", HttpStatusCode.PreconditionFailed);
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->DeleteItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->DeleteItemAsync: {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -796,7 +833,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                     }
                     catch (Exception ex)
                     {
-                        return OperationResult<JObject?>.Failure($"Failed to create intermediate path '{partialPath}': {ex.Message}", HttpStatusCode.InternalServerError);
+                        return OperationResult<JObject?>.Failure($"Failed to create intermediate path '{partialPath}': {DescribeException(ex)}", HttpStatusCode.InternalServerError);
                     }
                 }
             }
@@ -864,11 +901,11 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (ConditionalCheckFailedException e)
         {
-            return OperationResult<JObject?>.Failure($"Condition check failed: {e.Message}", HttpStatusCode.PreconditionFailed);
+            return OperationResult<JObject?>.Failure($"Condition check failed: {DescribeException(e)}", HttpStatusCode.PreconditionFailed);
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->AddElementsToArrayAsync: {ex.GetType().Name}: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->AddElementsToArrayAsync: {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -952,11 +989,11 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (ConditionalCheckFailedException e)
         {
-            return OperationResult<JObject?>.Failure($"Condition check failed: {e.Message}", HttpStatusCode.PreconditionFailed);
+            return OperationResult<JObject?>.Failure($"Condition check failed: {DescribeException(e)}", HttpStatusCode.PreconditionFailed);
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->RemoveElementsFromArrayAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->RemoveElementsFromArrayAsync: {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1022,7 +1059,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
                     }
                     catch (Exception ex)
                     {
-                        return OperationResult<double>.Failure($"Failed to create intermediate path '{partialPath}': {ex.Message}", HttpStatusCode.InternalServerError);
+                        return OperationResult<double>.Failure($"Failed to create intermediate path '{partialPath}': {DescribeException(ex)}", HttpStatusCode.InternalServerError);
                     }
                 }
             }
@@ -1081,20 +1118,20 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
             }
             catch (ConditionalCheckFailedException e)
             {
-                return OperationResult<double>.Failure($"Condition check failed: {e.Message}", HttpStatusCode.PreconditionFailed);
+                return OperationResult<double>.Failure($"Condition check failed: {DescribeException(e)}", HttpStatusCode.PreconditionFailed);
             }
         }
         catch (ConditionalCheckFailedException e)
         {
-            return OperationResult<double>.Failure($"Condition check failed: {e.Message}", HttpStatusCode.PreconditionFailed);
+            return OperationResult<double>.Failure($"Condition check failed: {DescribeException(e)}", HttpStatusCode.PreconditionFailed);
         }
         catch (ResourceNotFoundException ex)
         {
-            return OperationResult<double>.Failure($"Table not found: {ex.Message}", HttpStatusCode.NotFound);
+            return OperationResult<double>.Failure($"Table not found: {DescribeException(ex)}", HttpStatusCode.NotFound);
         }
         catch (Exception ex)
         {
-            return OperationResult<double>.Failure($"DatabaseServiceAWS->IncrementAttributeAsync: {ex.GetType().Name}: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<double>.Failure($"DatabaseServiceAWS->IncrementAttributeAsync: {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1183,7 +1220,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<IReadOnlyList<string>>.Failure($"DatabaseServiceAWS->GetTableNamesAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<string>>.Failure($"DatabaseServiceAWS->GetTableNamesAsync: {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1294,21 +1331,21 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
             // Table doesn't exist, consider this a successful deletion
             return OperationResult<bool>.Success(true);
         }
-        catch (ResourceInUseException)
+        catch (ResourceInUseException ex)
         {
-            return OperationResult<bool>.Failure($"Table {compiledTableName} is currently in use and cannot be deleted", HttpStatusCode.Conflict);
+            return OperationResult<bool>.Failure($"Table {compiledTableName} is currently in use and cannot be deleted: {DescribeException(ex)}", HttpStatusCode.Conflict);
         }
         catch (LimitExceededException ex)
         {
-            return OperationResult<bool>.Failure($"AWS limit exceeded (delete {compiledTableName}): {ex.Message}", HttpStatusCode.TooManyRequests);
+            return OperationResult<bool>.Failure($"AWS limit exceeded (delete {compiledTableName}): {DescribeException(ex)}", HttpStatusCode.TooManyRequests);
         }
         catch (InternalServerErrorException ex)
         {
-            return OperationResult<bool>.Failure($"AWS internal server error (delete {compiledTableName}): {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"AWS internal server error (delete {compiledTableName}): {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"DatabaseServiceAWS->DropTableAsync (delete {compiledTableName}): {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"DatabaseServiceAWS->DropTableAsync (delete {compiledTableName}): {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1451,11 +1488,11 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (ConditionalCheckFailedException e)
         {
-            return OperationResult<JObject?>.Failure($"Condition check failed: {e.Message}", HttpStatusCode.PreconditionFailed);
+            return OperationResult<JObject?>.Failure($"Condition check failed: {DescribeException(e)}", HttpStatusCode.PreconditionFailed);
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->PutOrUpdateItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceAWS->PutOrUpdateItemAsync: {DescribeException(ex)}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1512,7 +1549,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>.Failure($"DatabaseServiceAWS->InternalScanTableAsync: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>.Failure($"DatabaseServiceAWS->InternalScanTableAsync: {DescribeException(e)}", HttpStatusCode.InternalServerError);
         }
     }
     private async Task<OperationResult<(
@@ -1621,7 +1658,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>?, IReadOnlyList<JObject>, string?, long?)>.Failure(
-                $"DatabaseServiceAWS->ScanTablePaginatedAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceAWS->ScanTablePaginatedAsync: {DescribeException(e)}", HttpStatusCode.InternalServerError);
         }
     }
     private static string CreatePaginationKey(PaginationKey paginationKey)
@@ -1933,7 +1970,7 @@ public sealed class DatabaseServiceAWS : DatabaseServiceBase, IDisposable
         }
         catch (ArgumentException ex)
         {
-            throw new ArgumentException($"Invalid attribute path '{attributePath}': {ex.Message}", ex);
+            throw new ArgumentException($"Invalid attribute path '{attributePath}': {DescribeException(ex)}", ex);
         }
     }
 

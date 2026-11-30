@@ -54,8 +54,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(key, out var keyError))
             return OperationResult<bool>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
-        return await ItemExistsCoreAsync(tableName, key, conditions, cancellationToken);
+        return await WithEntityLockAsync(tableName, key, () => ItemExistsCoreAsync(tableName, key, conditions, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="ItemExistsAsync"/>
@@ -76,8 +75,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(key, out var keyError))
             return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
-        return await GetItemCoreAsync(tableName, key, attributesToRetrieve, cancellationToken);
+        return await WithEntityLockAsync(tableName, key, () => GetItemCoreAsync(tableName, key, attributesToRetrieve, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="GetItemAsync"/>
@@ -98,8 +96,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(keys, out var keyError))
             return OperationResult<IReadOnlyList<JObject>>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexesAsync(tableName, keys, cancellationToken);
-        return await GetItemsCoreAsync(tableName, keys, attributesToRetrieve, cancellationToken);
+        return await WithLockAsync(async () => await CreateEntityMutexesAsync(tableName, keys, cancellationToken), () => GetItemsCoreAsync(tableName, keys, attributesToRetrieve, cancellationToken));
     }
 
     /// <inheritdoc cref="GetItemsAsync"/>
@@ -122,8 +119,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(key, out var keyError))
             return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
-        return await PutItemCoreAsync(tableName, key, item, returnBehavior, overwriteIfExists, cancellationToken);
+        return await WithEntityLockAsync(tableName, key, () => PutItemCoreAsync(tableName, key, item, returnBehavior, overwriteIfExists, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="PutItemAsync"/>
@@ -148,8 +144,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(key, out var keyError))
             return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
-        return await UpdateItemCoreAsync(tableName, key, updateData, returnBehavior, conditions, cancellationToken);
+        return await WithEntityLockAsync(tableName, key, () => UpdateItemCoreAsync(tableName, key, updateData, returnBehavior, conditions, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="UpdateItemAsync"/>
@@ -173,8 +168,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(key, out var keyError))
             return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
-        return await DeleteItemCoreAsync(tableName, key, returnBehavior, conditions, cancellationToken);
+        return await WithEntityLockAsync(tableName, key, () => DeleteItemCoreAsync(tableName, key, returnBehavior, conditions, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="DeleteItemAsync"/>
@@ -199,8 +193,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(key, out var keyError))
             return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
-        return await AddElementsToArrayCoreAsync(tableName, key, arrayAttributeName, elementsToAdd, returnBehavior, conditions, false, cancellationToken);
+        return await WithEntityLockAsync(tableName, key, () => AddElementsToArrayCoreAsync(tableName, key, arrayAttributeName, elementsToAdd, returnBehavior, conditions, false, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="AddElementsToArrayAsync"/>
@@ -228,8 +221,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(key, out var keyError))
             return OperationResult<JObject?>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
-        return await RemoveElementsFromArrayCoreAsync(tableName, key, arrayAttributeName, elementsToRemove, returnBehavior, conditions, cancellationToken);
+        return await WithEntityLockAsync(tableName, key, () => RemoveElementsFromArrayCoreAsync(tableName, key, arrayAttributeName, elementsToRemove, returnBehavior, conditions, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="RemoveElementsFromArrayAsync"/>
@@ -255,8 +247,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         tableName = ToPhysicalTableName(tableName);
         if (!IsKeyValid(key, out var keyError))
             return OperationResult<double>.Failure(keyError, HttpStatusCode.BadRequest);
-        await using var mutex = await CreateEntityMutexAsync(tableName, key, cancellationToken);
-        return await IncrementAttributeCoreAsync(tableName, key, numericAttributeName, incrementValue, conditions, cancellationToken);
+        return await WithEntityLockAsync(tableName, key, () => IncrementAttributeCoreAsync(tableName, key, numericAttributeName, incrementValue, conditions, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="IncrementAttributeAsync"/>
@@ -275,8 +266,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
-        await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
-        return await ScanTableCoreAsync(tableName, cancellationToken);
+        return await WithMasterLockAsync(tableName, () => ScanTableCoreAsync(tableName, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="ScanTableAsync"/>
@@ -293,8 +283,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
-        await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
-        return await ScanTablePaginatedCoreAsync(tableName, pageSize, pageToken, cancellationToken);
+        return await WithMasterLockAsync(tableName, () => ScanTablePaginatedCoreAsync(tableName, pageSize, pageToken, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="ScanTablePaginatedAsync"/>
@@ -312,8 +301,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
-        await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
-        return await ScanTableWithFilterCoreAsync(tableName, filterConditions, cancellationToken);
+        return await WithMasterLockAsync(tableName, () => ScanTableWithFilterCoreAsync(tableName, filterConditions, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="ScanTableWithFilterAsync"/>
@@ -332,8 +320,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
-        await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
-        return await ScanTableWithFilterPaginatedCoreAsync(tableName, filterConditions, pageSize, pageToken, cancellationToken);
+        return await WithMasterLockAsync(tableName, () => ScanTableWithFilterPaginatedCoreAsync(tableName, filterConditions, pageSize, pageToken, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="ScanTableWithFilterPaginatedAsync"/>
@@ -449,8 +436,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
     {
         await EnsureReadyForOperation();
         tableName = ToPhysicalTableName(tableName);
-        await using var mutex = await CreateMasterMutexAsync(tableName, cancellationToken);
-        return await DropTableCoreAsync(tableName, cancellationToken);
+        return await WithMasterLockAsync(tableName, () => DropTableCoreAsync(tableName, cancellationToken), cancellationToken);
     }
 
     /// <inheritdoc cref="DropTableAsync"/>
@@ -686,6 +672,85 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         return OperationResult<bool>.Success(true);
     }
     private readonly Atomicable<bool> _backupInActionMemoryService = new(false, ThreadSafetyMode.MultipleProducers);
+
+    // ---- Locking wrappers used by every public operation -------------------------------------------------------------
+    //
+    // Lock hierarchy (never acquire against this order, never nest a scope that is already held):
+    //   1. the operation's own lock: entity mutex (table, key) or master mutex (table)
+    //   2. the system-table entity mutex (PrefixedSystemTableName, table name) -- taken inside the Core methods only
+    // The backup mutex (EnsureReadyForOperation) is taken and released before 1. Nothing takes 1. while holding 2.
+    // Locks are always released by 'await using' semantics below, on every path (result, failure, exception, cancellation).
+    //
+    // A failure to lock or to unlock (the memory service is down, a lock file cannot be written, ...) used to escape the public
+    // methods as a thrown Exception instead of an OperationResult. It is now reported like every other failure, with the real
+    // exception type and message. Cancellation still propagates as OperationCanceledException.
+
+    private Task<OperationResult<T>> WithEntityLockAsync<T>(
+        string tableName,
+        DbKey key,
+        Func<Task<OperationResult<T>>> core,
+        CancellationToken cancellationToken)
+        => WithLockAsync<T>(async () => await CreateEntityMutexAsync(tableName, key, cancellationToken), core);
+
+    private Task<OperationResult<T>> WithMasterLockAsync<T>(
+        string tableName,
+        Func<Task<OperationResult<T>>> core,
+        CancellationToken cancellationToken)
+        => WithLockAsync<T>(async () => await CreateMasterMutexAsync(tableName, cancellationToken), core);
+
+    private static async Task<OperationResult<T>> WithLockAsync<T>(
+        Func<Task<IAsyncDisposable>> acquire,
+        Func<Task<OperationResult<T>>> core)
+    {
+        IAsyncDisposable mutex;
+        try
+        {
+            mutex = await acquire();
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            return OperationResult<T>.Failure($"Could not acquire the lock for the operation: {e.Describe()}", HttpStatusCode.InternalServerError);
+        }
+
+        OperationResult<T> result;
+        try
+        {
+            result = await core();
+        }
+        catch (OperationCanceledException)
+        {
+            await ReleaseQuietlyAsync(mutex);
+            throw;
+        }
+        catch (Exception e)
+        {
+            result = OperationResult<T>.Failure($"Unexpected failure: {e.Describe()}", HttpStatusCode.InternalServerError);
+        }
+
+        try
+        {
+            await mutex.DisposeAsync();
+        }
+        catch (Exception e)
+        {
+            // The operation itself has completed (its outcome is in 'result'); only the release failed, so the lock stays
+            // taken until its TTL expires. Say so, rather than hiding it or losing the operation's own error.
+            return OperationResult<T>.Failure(
+                $"The operation {(result.IsSuccessful ? "completed" : "failed (" + result.ErrorMessage + ")")}, but releasing its lock failed (it stays taken until its 1 minute TTL expires): {e.Describe()}",
+                HttpStatusCode.InternalServerError);
+        }
+        return result;
+    }
+
+    private static async Task ReleaseQuietlyAsync(IAsyncDisposable mutex)
+    {
+        try { await mutex.DisposeAsync(); }
+        catch { /* the caller is already unwinding with a more relevant exception */ }
+    }
 
     private async Task<MemoryScopeMutex> CreateMasterMutexAsync(
         string tableName,

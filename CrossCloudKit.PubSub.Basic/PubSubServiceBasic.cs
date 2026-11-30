@@ -26,6 +26,9 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
 {
     private readonly string _storageDirectory;
     private readonly ConcurrentDictionary<string, Timer> _messagePollingTimers = new();
+
+    /// <summary>Topics whose poll is running right now (0/1 flag per topic); a timer tick that finds its topic here does nothing.</summary>
+    private readonly ConcurrentDictionary<string, int> _pollsInProgress = new();
     private readonly ConcurrentDictionary<string, List<SubscriptionInfo>> _localSubscriptions = new();
     private readonly ConcurrentDictionary<string, ConcurrentQueue<string>> _deliveredMessageIds = new();
     private readonly Timer _cleanupTimer;
@@ -90,7 +93,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         try
         {
             // Register a subscription in the file system for cross-process visibility
-            var regResult = RegisterSubscription(topic).Result;
+            var regResult = RegisterSubscription(topic).GetAwaiter().GetResult(); // always an already-completed task
             if (!regResult.IsSuccessful)
                 return Task.FromResult(OperationResult<bool>.Failure($"Failed to register subscription for topic '{topic}': {regResult.ErrorMessage}", regResult.StatusCode));
 
@@ -113,7 +116,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<bool>.Failure($"Failed to subscribe to topic '{topic}': {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<bool>.Failure($"Failed to subscribe to topic '{topic}': {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -150,7 +153,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"Failed to publish message to topic '{topic}': {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"Failed to publish message to topic '{topic}': {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -184,7 +187,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<bool>.Failure($"Failed to delete topic '{topic}': {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<bool>.Failure($"Failed to delete topic '{topic}': {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -215,7 +218,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<bool>.Failure($"Failed to mark topic '{topic}' as used on bucket event: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<bool>.Failure($"Failed to mark topic '{topic}' as used on bucket event: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -247,7 +250,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<bool>.Failure($"Failed to unmark topic '{topic}' from bucket event: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<bool>.Failure($"Failed to unmark topic '{topic}' from bucket event: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -272,7 +275,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return Task.FromResult(OperationResult<List<string>>.Failure($"Failed to get bucket event topics: {ex.Message}", HttpStatusCode.InternalServerError));
+            return Task.FromResult(OperationResult<List<string>>.Failure($"Failed to get bucket event topics: {ex.Describe()}", HttpStatusCode.InternalServerError));
         }
     }
 
@@ -363,7 +366,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<AutoMutex>.Failure($"Failed to create mutex: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<AutoMutex>.Failure($"Failed to create mutex: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -475,6 +478,11 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
     {
         var timer = new Timer(async void (_) =>
             {
+                // A poll can take longer than the 2 s period (slow disk, contended mutex, slow subscriber).
+                // Without this guard every tick started another poll that parked another pool thread on the same OS mutex,
+                // so a stuck poll slowly used up the whole thread pool.
+                if (!_pollsInProgress.TryAdd(topic, 1))
+                    return;
                 try
                 {
                     await PollForMessagesAsync(topic);
@@ -483,6 +491,10 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
                 {
                     // Ignore polling errors to prevent process crash
                     // Individual polling failures shouldn't stop the service
+                }
+                finally
+                {
+                    _pollsInProgress.TryRemove(topic, out var _);
                 }
             },
             null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
@@ -494,6 +506,11 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         if (_disposed || !_localSubscriptions.ContainsKey(topic))
             return;
 
+        List<PubSubMessage> undeliveredMessages;
+
+        // Critical section: read the topic file, prune it, release the OS mutex. Synchronous start to finish: the named OS mutex
+        // is thread-affine, so it must be released on the thread that took it, which rules out holding it across an await
+        // (the subscribers are awaited below, after the mutex is gone; this was the same bug MemoryServiceBasic had).
         try
         {
             var mutexWrapper = CreateMutex($"topic_{topic}");
@@ -503,12 +520,7 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
 
             var messagesFilePath = GetTopicMessagesFilePath(topic);
             var messages = LoadMessagesFromFile(messagesFilePath);
-            var undeliveredMessages = messages.Where(m => m.PublisherId != _processId).ToList();
-
-            foreach (var message in undeliveredMessages)
-            {
-                await DeliverToLocalSubscribersAsync(topic, message.Content, message.MessageId);
-            }
+            undeliveredMessages = messages.Where(m => m.PublisherId != _processId).ToList();
 
             // Mark messages as processed by removing old ones
             if (messages.Count != 0)
@@ -521,6 +533,20 @@ public sealed class PubSubServiceBasic : IPubSubService, IAsyncDisposable
         catch (Exception)
         {
             // Ignore polling errors
+            return;
+        }
+
+        // Delivery is deduplicated by message id, so delivering after the file was pruned is safe.
+        foreach (var message in undeliveredMessages)
+        {
+            try
+            {
+                await DeliverToLocalSubscribersAsync(topic, message.Content, message.MessageId);
+            }
+            catch (Exception)
+            {
+                // Ignore polling errors
+            }
         }
     }
 

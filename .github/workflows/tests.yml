@@ -298,6 +298,25 @@ jobs:
           printf '  %s\n' "${projects_to_pack[@]}"
           echo ""
 
+          # ── Guard 1: the list must contain every shippable project ───────────
+          # A project that is missing from the list ships no package, and consumers that need it (and the packages
+          # that depend on it at this exact version) cannot restore. Test projects and shared test helpers are excluded.
+          missing_from_list=()
+          while IFS= read -r csproj; do
+            case "$(basename "$csproj")" in
+              *Tests*.csproj) continue ;;
+            esac
+            listed=false
+            for project in "${projects_to_pack[@]}"; do
+              if [ "$project" = "$csproj" ]; then listed=true; break; fi
+            done
+            if [ "$listed" != "true" ]; then missing_from_list+=("$csproj"); fi
+          done < <(find . -maxdepth 2 -name 'CrossCloudKit.*.csproj' | sort)
+          if [ ${#missing_from_list[@]} -gt 0 ]; then
+            echo "::error::Shippable project(s) missing from projects_to_pack: ${missing_from_list[*]}"
+            exit 1
+          fi
+
           pack_count=0
           for project in "${projects_to_pack[@]}"; do
             if [ ! -f "$project" ]; then
@@ -318,6 +337,15 @@ jobs:
           echo "Successfully packed $pack_count packages with version $PACKAGE_VERSION"
           echo "Created packages:"
           ls -la ./nupkgs/
+
+          # ── Guard 2: all packages, or nothing is published ───────────────────
+          # A failed pack above only printed a warning; publishing the rest would release a partial set at this version
+          # (Memory.Basic / Utilities.Common were missing from a release this way).
+          packed_files=$(find ./nupkgs -maxdepth 1 -name "*.$PACKAGE_VERSION.nupkg" | wc -l)
+          if [ "$packed_files" -ne "${#projects_to_pack[@]}" ] || [ "$pack_count" -ne "${#projects_to_pack[@]}" ]; then
+            echo "::error::Expected ${#projects_to_pack[@]} packages at version $PACKAGE_VERSION, found $packed_files .nupkg files ($pack_count packed OK). Not publishing a partial release."
+            exit 1
+          fi
 
       - name: Publish to NuGet
         if: env.TESTS_PASSED == 'true'

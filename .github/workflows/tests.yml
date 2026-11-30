@@ -324,11 +324,30 @@ jobs:
         run: |
           echo "Publishing packages to NuGet.org..."
 
-          # Publish all packages
+          # One slow push used to abort the whole step (default 300 s timeout + bash -e): run 46319810041 published
+          # 13 of 26 packages and left 2026.11.29.79 unrestorable (Interfaces needs Utilities.Common of the same version).
+          # Every package now gets a long timeout and up to 3 attempts (--skip-duplicate makes retries safe). A package
+          # that still fails does not stop the others; the step fails at the end so the problem stays visible.
+          failed=()
           for package in ./nupkgs/*.nupkg; do
-            echo "Publishing $package..."
-            dotnet nuget push "$package" --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+            published=false
+            for attempt in 1 2 3; do
+              echo "Publishing $package (attempt $attempt)..."
+              if dotnet nuget push "$package" --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate --timeout 900; then
+                published=true
+                break
+              fi
+              sleep 15
+            done
+            if [ "$published" != "true" ]; then
+              failed+=("$package")
+            fi
           done
+
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error::Failed to publish ${#failed[@]} package(s): ${failed[*]}"
+            exit 1
+          fi
 
           echo "Successfully published all packages to NuGet!"
 

@@ -250,10 +250,17 @@ public class FileServiceBasic : IFileService, IAsyncDisposable
         if (!IsInitialized)
             return OperationResult<FileMetadata>.Failure("Service not initialized", HttpStatusCode.ServiceUnavailable);
 
-        await using var mutex1 = await CreateFileMutexScopeAsync(sourceBucketName, cancellationToken);
+        // Both bucket locks are always taken in the same (ordinal) order, whichever direction this copy goes. In argument order,
+        // a copy A to B racing a copy B to A held one lock each and waited for the other until the 1 minute TTL expired.
+        var firstBucketToLock = string.CompareOrdinal(sourceBucketName, destinationBucketName) <= 0 ? sourceBucketName : destinationBucketName;
+        var secondBucketToLock = string.Equals(sourceBucketName, destinationBucketName, StringComparison.Ordinal)
+            ? null
+            : string.Equals(firstBucketToLock, sourceBucketName, StringComparison.Ordinal) ? destinationBucketName : sourceBucketName;
+
+        await using var mutex1 = await CreateFileMutexScopeAsync(firstBucketToLock, cancellationToken);
         await using var mutex2 = await
-            (sourceBucketName != destinationBucketName
-                ? CreateFileMutexScopeAsync(destinationBucketName, cancellationToken)
+            (secondBucketToLock != null
+                ? CreateFileMutexScopeAsync(secondBucketToLock, cancellationToken)
                 : MonitorBasedPubSub.CreateNoopAsyncDisposableAsync());
 
         try

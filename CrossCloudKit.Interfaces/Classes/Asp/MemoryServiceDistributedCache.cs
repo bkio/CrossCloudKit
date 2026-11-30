@@ -40,7 +40,7 @@ public class MemoryServiceDistributedCache(IMemoryService memoryService, IMemory
 
         try
         {
-            var result = await memoryService.GetKeyValueAsync(GetScope(key), KeyAttribute, token);
+            var result = await memoryService.GetKeyValueAsync(GetScope(key), KeyAttribute, token).ConfigureAwait(false);
             if (!result.IsSuccessful || result.Data == null)
                 return null;
 
@@ -96,9 +96,9 @@ public class MemoryServiceDistributedCache(IMemoryService memoryService, IMemory
                             : InfiniteTtlValue))
                 ],
                 false,
-                token);
+                token).ConfigureAwait(false);
             if (expirationSpan.HasValue)
-                await memoryService.SetKeyExpireTimeAsync(scope, expirationSpan.Value, token);
+                await memoryService.SetKeyExpireTimeAsync(scope, expirationSpan.Value, token).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -121,7 +121,7 @@ public class MemoryServiceDistributedCache(IMemoryService memoryService, IMemory
             var scope = GetScope(key);
 
             // Get the original TTL that was stored when the item was cached
-            var originalTtlResult = await memoryService.GetKeyValueAsync(scope, OriginalTtlAttribute, token);
+            var originalTtlResult = await memoryService.GetKeyValueAsync(scope, OriginalTtlAttribute, token).ConfigureAwait(false);
 
             if (originalTtlResult.IsSuccessful && originalTtlResult.Data != null)
             {
@@ -130,7 +130,7 @@ public class MemoryServiceDistributedCache(IMemoryService memoryService, IMemory
                 if (TimeSpan.TryParseExact(originalTtlString, "c", null, out var originalTtl))
                 {
                     // Reset expiration to the full original sliding window
-                    await memoryService.SetKeyExpireTimeAsync(scope, originalTtl, token);
+                    await memoryService.SetKeyExpireTimeAsync(scope, originalTtl, token).ConfigureAwait(false);
                 }
             }
         }
@@ -152,7 +152,7 @@ public class MemoryServiceDistributedCache(IMemoryService memoryService, IMemory
 
         try
         {
-            await memoryService.DeleteAllKeysAsync(GetScope(key), false, token);
+            await memoryService.DeleteAllKeysAsync(GetScope(key), false, token).ConfigureAwait(false);
         }
         catch (Exception)
         {

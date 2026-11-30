@@ -3,6 +3,7 @@
 
 using CrossCloudKit.Database.Tests.Common;
 using CrossCloudKit.Interfaces;
+using CrossCloudKit.Interfaces.Classes;
 using CrossCloudKit.Memory.Basic;
 using FluentAssertions;
 using xRetry;
@@ -55,5 +56,26 @@ public class DatabaseServiceMongoDBIntegrationTests : DatabaseServiceTestBase
 
         // Cleanup
         service.Dispose();
+    }
+
+    /// <summary>
+    /// A server that cannot be reached must be reported with its real exception (type and message), not as a generic
+    /// "Failed to get table": the connection failure used to be swallowed in table creation. Needs no running MongoDB:
+    /// port 1 on localhost refuses connections, and the 1.5 s selection timeout keeps the test fast.
+    /// </summary>
+    [RetryFact(2, 100)]
+    public async Task PutItem_WhenTheServerIsUnreachable_ShouldReportTheRealExceptionNotAGenericMessage()
+    {
+        using var service = new DatabaseServiceMongo(
+            "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=1500&connectTimeoutMS=1000",
+            TestDatabaseName,
+            new MemoryServiceBasic());
+
+        var result = await service.PutItemAsync("unreachable-" + Guid.NewGuid().ToString("N"), new DbKey("Id", "k"), new Newtonsoft.Json.Linq.JObject { ["a"] = 1 });
+
+        result.IsSuccessful.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("TimeoutException", "the real exception type must reach the caller")
+            .And.Contain("selecting a server", "so must its message")
+            .And.NotBe("Failed to get table");
     }
 }

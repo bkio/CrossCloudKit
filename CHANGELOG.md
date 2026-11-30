@@ -1,9 +1,11 @@
 # Changelog
 
 Package versions are assigned by CI on every push to `main` as `yyyy.MM.dd.<run number>` (see `.github/workflows/tests.yml`).
-Entries below are listed under the next version. The latest published run is `2026.11.30.80`, so the next one is `<push date>.81`
-(if no other run starts first; the "Generate version number" step of the run prints the exact number). **Every** `CrossCloudKit.*` package is
-packed and published at that one version, and the workflow now refuses to publish a partial set (see "CI" below).
+Entries below are listed under the next version. The latest published version is `2026.11.30.80`. Run 81 (the first commit of the
+hang fix) published nothing: 14 of its new shared database tests failed on the real DynamoDB and the remote MongoDB (attribute order, fixed 30 s limit; both
+test problems, fixed in the tests), and the workflow publishes only when 10 or fewer tests fail. The next publishing run is therefore `<push date>.82` or later
+(the "Generate version number" step of the run prints the exact number). **Every** `CrossCloudKit.*` package is packed and published at that one version, and the
+workflow now refuses to publish a partial set (see "CI" below).
 
 ## Unreleased
 
@@ -120,11 +122,40 @@ packed and published at that one version, and the workflow now refuses to publis
     `RfNewEntityUpserts_{FreshTables,ExistingTables}_{8,16,32}Writers_ShouldCompleteAndMatchSequential` (ReflectiveForms' `PutOneAsync` sequence:
     increment of a global id counter, a caller-side mutex on the new id, PutItem, UpdateItem on `<entity>-peek-overview`, GetItem; ids must be exactly
     1..N and the rows must equal a sequential run) and their `..._On4Threads_...` variants, which run the writers on a context with only 4 threads
-    (`LimitedThreadSyncContext`, in `CrossCloudKit.Memory.Tests.Common`).
+    (`LimitedThreadSyncContext`, in `CrossCloudKit.Memory.Tests.Common`). Rows are compared with their property names sorted (real DynamoDB returns an item's
+    attributes in a different order from item to item), and the limit for the concurrent phase is 30 s or twice the sequential run plus 30 s, whichever is larger
+    (a remote shared MongoDB needs seconds per operation). These pass on Basic, DynamoDB Local, Mongo and Redis locally and on real Google Datastore in CI.
   - **Stale locks.** `MemoryServiceBasic` locks live in files that outlive the process and expire after their 1 minute TTL. A run that was
     killed while hung leaves them behind (ReflectiveForms' per-entity `Id:<n>` locks included), and the next run on a fresh database
     (ids restart at 1) waits for them: this is the "finished after ~59 s" run. When verifying this release, wait 60 s or delete
     `<temp>/CrossCloudKit.Memory.Basic/*_mutex.json` between runs of the old and the new build.
+- **The same classes of bug in the other services (audit of every shippable project).** Each item has a test; "fails before" means the new test was
+  run against the previous code and failed.
+  - **`FileServiceBasic.CopyFileAsync` lock-order cycle.** It locked the source bucket and then the destination bucket in argument order, so a copy A to B racing
+    a copy B to A held one lock each and waited for the other until the 1 minute TTL (a stall of exactly the lock TTL; not part of QA's workload, which does not use files). The two bucket
+    locks are now taken in a fixed (ordinal) order. Test: `FileServiceBasicLockOrderTests.CopyFile_InOppositeDirectionsAtTheSameTime_ShouldNotDeadlock`
+    (fails before: 0 of 25 rounds in 25 s). No other place takes two locks; `DatabaseServiceBase` already orders them (documented hierarchy).
+  - **Constructors deadlocked on a single-threaded `SynchronizationContext`** (UI thread, classic ASP.NET): the service constructors block on async code
+    (`GetAwaiter().GetResult()`) whose awaits captured the caller's context, so the continuation was posted to the very thread that was blocked.
+    Fixed with `ConfigureAwait(false)` in: `DebugPanelCoordinator` (hit **every** `*Basic` service constructor and `Dispose` while the debug panel is on, which is the
+    default: Memory, Database, File, PubSub, Vector, LLM.Basic), `RedisCommonFunctionalities` (`MemoryServiceRedis`, `PubSubServiceRedis`),
+    `DatabaseServiceBase.RegisterBackupSystem` (the `DatabaseServiceBackup` constructor) and the `IDistributedCache` / `IFileProvider` adapters
+    (`MemoryServiceDistributedCache`, `FileServiceFileProvider`). ASP.NET Core and console apps have no such context and were not affected.
+    Tests: `ServiceConstructionContextTests` (4 of 5 services fail before; the 5th depends on timing), `RedisServiceConstructionContextTests` (memory fails
+    before; pub/sub depends on timing), `MemoryServiceDistributedCacheContextTests` (4 of 4 fail before), `DatabaseServiceBackupContextTests` (fails before).
+  - **`MonitorBasedPubSub` (file notifications) fanned out one task and one `GetFileMetadataAsync` per file of the bucket, all at once, every 3 s cycle**, while holding
+    the observation lock. It is now bounded to 16 concurrent requests; events are unchanged. Test:
+    `MonitorBasedPubSubConcurrencyTests` (150 files: 150 simultaneous requests before, at most 16 now, all 150 events still published).
+  - **MongoDB.** `TableExists` was the synchronous driver call `ListCollectionNames(...).Any()` wrapped in `Task.FromResult`: it parked a thread inside the operation's lock
+    and could not be cancelled (no deadlock was observed from it); it is now truly asynchronous. A connection failure during table creation was swallowed into a bare `Failed to get table`; it now
+    reaches the caller as the real exception (`TimeoutException: A timeout occurred after 1500ms selecting a server ...`). Failure messages of the Mongo and GC providers
+    use `Exception.Describe()` like the others. Test: `PutItem_WhenTheServerIsUnreachable_ShouldReportTheRealExceptionNotAGenericMessage` (fails before; needs no server).
+  - **Providers checked and found to need no change:** Redis as the lock service (fully async, no OS mutex; writers on 2- and 4-thread contexts completed with
+    Mongo and Basic databases on old and new code), `PubSubServiceAWS` (cancellable poll loop with its own error handling), the debug panel's per-operation HTTP post
+    (3000 RF creates: 40-42 s with it on vs 40 s off, thread pool unchanged), `Vector.Basic` (OS mutex, no awaits inside it). **Not run:** Google Cloud Datastore
+    (`DatabaseServiceGC`, no emulator here; reviewed only: no blocking calls or OS mutexes of its own, locking goes through the shared base class).
+  - MongoDB passes the new concurrency tests (`RfNewEntityUpserts_*`, `ConcurrentWrites_*`: 12 of 12 against a real Mongo 7); on the previous code its four
+    4-thread variants fail like the other stores', because it takes its locks from the same `MemoryServiceBasic`.
 - **Failures are reported, not thrown.** A lock that cannot be taken or released (memory service down, a lock file that cannot be written) used to
   escape every public `IDatabaseService` method as a thrown `Exception`. `DatabaseServiceBase` now returns `OperationResult.Failure` (500) such as
   `Could not acquire the lock for the operation: Exception: Memory service - Lock failed with: ... (503 ServiceUnavailable)`; if only the release

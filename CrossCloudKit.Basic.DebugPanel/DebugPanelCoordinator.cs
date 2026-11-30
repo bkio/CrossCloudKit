@@ -62,14 +62,17 @@ public static class DebugPanelCoordinator
     {
         if (IsDisabled) return null;
 
-        await InitLock.WaitAsync();
+        // ConfigureAwait(false) on every await in this class: the services call RegisterAsync/DeregisterAsync synchronously from their
+        // constructors and Dispose (GetAwaiter().GetResult()). Capturing a single-threaded SynchronizationContext (UI thread, classic ASP.NET)
+        // would post every continuation to the very thread that is blocked waiting for it: a deadlock in the constructor.
+        await InitLock.WaitAsync().ConfigureAwait(false);
         try
         {
             _port = ResolvePort(port);
             EnsureHttpClient();
 
             if (_localRegistrationCount == 0)
-                await EnsureServerRunningAsync(_port);
+                await EnsureServerRunningAsync(_port).ConfigureAwait(false);
 
             var instanceId = Guid.NewGuid().ToString("N");
             var registration = new ServiceRegistration
@@ -82,7 +85,7 @@ public static class DebugPanelCoordinator
                 StartedAtUtc = DateTime.UtcNow
             };
 
-            await PostRegistrationAsync(registration);
+            await PostRegistrationAsync(registration).ConfigureAwait(false);
 
             // If we own the server, store the data provider directly for in-process browsing
             if (_server is not null && dataProvider is not null)
@@ -111,7 +114,7 @@ public static class DebugPanelCoordinator
     {
         if (IsDisabled || string.IsNullOrEmpty(instanceId)) return;
 
-        await InitLock.WaitAsync();
+        await InitLock.WaitAsync().ConfigureAwait(false);
         try
         {
             try
@@ -119,7 +122,7 @@ public static class DebugPanelCoordinator
                 EnsureHttpClient();
                 var json = JsonConvert.SerializeObject(new { InstanceId = instanceId });
                 using var content = new StringContent(json, Encoding.UTF8, "application/json");
-                await _httpClient!.PostAsync($"http://localhost:{_port}/api/deregister", content);
+                await _httpClient!.PostAsync($"http://localhost:{_port}/api/deregister", content).ConfigureAwait(false);
             }
             catch
             {
@@ -148,12 +151,12 @@ public static class DebugPanelCoordinator
     /// </summary>
     internal static async Task ResetAsync()
     {
-        await InitLock.WaitAsync();
+        await InitLock.WaitAsync().ConfigureAwait(false);
         try
         {
             if (_server is not null)
             {
-                await _server.DisposeAsync();
+                await _server.DisposeAsync().ConfigureAwait(false);
                 _server = null;
             }
             _httpClient?.Dispose();
@@ -225,7 +228,7 @@ public static class DebugPanelCoordinator
     {
         var json = JsonConvert.SerializeObject(reg);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        var response = await _httpClient!.PostAsync($"http://localhost:{_port}/api/register", content);
+        var response = await _httpClient!.PostAsync($"http://localhost:{_port}/api/register", content).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
     }
 

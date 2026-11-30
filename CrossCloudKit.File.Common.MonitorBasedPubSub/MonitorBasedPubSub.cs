@@ -243,18 +243,20 @@ public class MonitorBasedPubSub : IAsyncDisposable
 
             var currentFileStates = new ConcurrentDictionary<string, FileState>();
 
-            // Get current file states
-            var getMetadataTasks = allFileKeys.Select(fileKey => Task.Run(async () =>
+            // Get current file states.
+            // Bounded: this used to start one task and one metadata request per file of the bucket at the same time, every cycle, while
+            // holding the observation lock (100 000 files meant 100 000 simultaneous requests).
+            await Parallel.ForEachAsync(
+                allFileKeys,
+                new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentMetadataRequests, CancellationToken = cancellationToken },
+                async (fileKey, token) =>
                 {
-                    var metadataResult = await _fileService.GetFileMetadataAsync(bucketName, fileKey, cancellationToken);
+                    var metadataResult = await _fileService.GetFileMetadataAsync(bucketName, fileKey, token).ConfigureAwait(false);
                     if (metadataResult is { IsSuccessful: true, Data: not null })
                     {
                         currentFileStates[fileKey] = new FileState { LastModified = metadataResult.Data.LastModified ?? DateTimeOffset.UtcNow, Size = metadataResult.Data.Size, Exists = true };
                     }
-                }, cancellationToken))
-                .ToList();
-
-            await Task.WhenAll(getMetadataTasks);
+                });
 
             // Detect changes and publish events for each path prefix configuration
             foreach (var (pathPrefix, configs) in pathPrefixToConfigs)
@@ -396,6 +398,9 @@ public class MonitorBasedPubSub : IAsyncDisposable
                 cancellationToken);
         }
     }
+
+    /// <summary>Upper bound of simultaneous <c>GetFileMetadataAsync</c> requests during one observation cycle.</summary>
+    private const int MaxConcurrentMetadataRequests = 16;
 
     private static string GetFileStateBucketListName(string bucketName) => $"file_states_{bucketName}";
 

@@ -92,7 +92,9 @@ public abstract class RedisCommonFunctionalities : IAsyncDisposable
 
             _errorMessageAction?.Invoke($"Initializing Redis connection to {_options.Host}:{_options.Port}");
 
-            RedisConnection = await ConnectionMultiplexer.ConnectAsync(_redisConfig);
+            // ConfigureAwait(false): this runs from the constructor via GetAwaiter().GetResult(). Capturing a single-threaded
+            // SynchronizationContext (UI thread, classic ASP.NET) would post the continuation to the thread that is blocked waiting for it.
+            RedisConnection = await ConnectionMultiplexer.ConnectAsync(_redisConfig).ConfigureAwait(false);
             Initialized = RedisConnection.IsConnected;
 
             if (Initialized)

@@ -1936,11 +1936,19 @@ public abstract class DatabaseServiceTestBase
             var counter = await service.GetItemAsync(tables.Indexes, new DbKey("Id", "last_entity_index"));
             counter.IsSuccessful.Should().BeTrue(counter.ErrorMessage);
 
+            // The order of an item's attributes is not defined (real DynamoDB returns them in a different order from item to item),
+            // so rows are compared with their property names sorted, recursively.
+            static JToken Canonical(JToken token) => token switch
+            {
+                JObject o => new JObject(o.Properties().OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => new JProperty(p.Name, Canonical(p.Value)))),
+                JArray a => new JArray(a.Select(Canonical)),
+                _ => token.DeepClone()
+            };
             static string WithoutId(JObject item)
             {
                 var copy = new JObject(item);
                 copy.Remove("Id");
-                return copy.ToString(Newtonsoft.Json.Formatting.None);
+                return Canonical(copy).ToString(Newtonsoft.Json.Formatting.None);
             }
 
             return (
@@ -1950,11 +1958,14 @@ public abstract class DatabaseServiceTestBase
                 counter.Data!["last"]!.Value<double>());
         }
 
+        var bodySucceeded = false;
         try
         {
             var results = new List<(List<int> Ids, List<string> EntityRows, List<string> PeekRows, double Counter)>();
+            var sequentialTime = TimeSpan.Zero;
             foreach (var (tables, concurrent) in runs)
             {
+                var runStopwatch = System.Diagnostics.Stopwatch.StartNew();
                 if (!freshTables)
                 {
                     // Tables already exist: one entity is written first, and then removed from the comparison by writing N more.
@@ -1973,16 +1984,21 @@ public abstract class DatabaseServiceTestBase
                     // On a limited context every writer is its own work item, so up to `limitedThreads` of them run at the same time.
                     var work = Task.WhenAll(Enumerable.Range(0, writers).Select(writerNo =>
                         limitedContext != null ? limitedContext.RunAsync(() => WriteOneAsync(writerNo)) : WriteOneAsync(writerNo)));
-                    try { await work.WaitAsync(TimeSpan.FromSeconds(30)); }
+                    // 30 s on a fast store. On a slow remote one (a shared MongoDB or a real DynamoDB, where creating one table takes seconds
+                    // and every operation costs a round trip) the same work simply takes longer, so the limit grows with the time the
+                    // sequential run needed: a hang or a lock-TTL stall is still far above it, plain slowness is not.
+                    var limit = TimeSpan.FromSeconds(Math.Max(30, 2 * sequentialTime.TotalSeconds + 30));
+                    try { await work.WaitAsync(limit); }
                     catch (TimeoutException)
                     {
-                        throw new TimeoutException($"{writers} concurrent RF-style writers{(limitedThreads > 0 ? $" on {limitedThreads} threads" : "")} did not finish in 30 s: {Volatile.Read(ref completed)}/{writers} completed.");
+                        throw new TimeoutException($"{writers} concurrent RF-style writers{(limitedThreads > 0 ? $" on {limitedThreads} threads" : "")} did not finish in {limit.TotalSeconds:F0} s (the sequential run took {sequentialTime.TotalSeconds:F1} s): {Volatile.Read(ref completed)}/{writers} completed.");
                     }
                 }
                 else
                 {
                     for (var writerNo = 0; writerNo < writers; writerNo++)
                         await WriteNewEntityAsync(tables, writerNo);
+                    sequentialTime = runStopwatch.Elapsed;
                 }
 
                 results.Add(await ReadBackAsync(tables));
@@ -1995,11 +2011,13 @@ public abstract class DatabaseServiceTestBase
             concurrentResult.Ids.Should().Equal(sequential.Ids);
             concurrentResult.EntityRows.Should().Equal(sequential.EntityRows);
             concurrentResult.PeekRows.Should().Equal(sequential.PeekRows);
+            bodySucceeded = true;
         }
         finally
         {
-            // Best-effort and bounded, on its own pool task: if the writers deadlocked, the lock they hold is also the one the cleanup
-            // needs, and an unbounded cleanup would turn a failed test into a test run that never ends.
+            // After a successful run the cleanup is awaited completely (on a slow cloud store it can take longer than any fixed bound, and
+            // abandoning it would leave tables behind). After a failure it is bounded: if the writers deadlocked, the lock they hold is
+            // also the one the cleanup needs, and an unbounded cleanup would turn a failed test into a test run that never ends.
             var cleanup = Task.Run(async () =>
             {
                 foreach (var (tables, _) in runs)
@@ -2011,7 +2029,10 @@ public abstract class DatabaseServiceTestBase
                 if (service is IDisposable disposable)
                     disposable.Dispose();
             });
-            await Task.WhenAny(cleanup, Task.Delay(TimeSpan.FromSeconds(15)));
+            if (bodySucceeded)
+                await cleanup;
+            else
+                await Task.WhenAny(cleanup, Task.Delay(TimeSpan.FromSeconds(15)));
         }
     }
 

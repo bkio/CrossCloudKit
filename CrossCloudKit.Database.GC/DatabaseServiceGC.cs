@@ -86,7 +86,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceGC->Constructor: {e.Message}, Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceGC->Constructor: {e.Describe()}, Trace: {e.StackTrace}");
             _bInitializationSucceed = false;
         }
     }
@@ -146,7 +146,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceGC->Constructor: {e.Message}, Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceGC->Constructor: {e.Describe()}, Trace: {e.StackTrace}");
             _bInitializationSucceed = false;
         }
     }
@@ -199,7 +199,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceGC->Constructor: {e.Message}, Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceGC->Constructor: {e.Describe()}, Trace: {e.StackTrace}");
             _bInitializationSucceed = false;
         }
     }
@@ -251,7 +251,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceGC->Constructor: {e.Message}, Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceGC->Constructor: {e.Describe()}, Trace: {e.StackTrace}");
             _bInitializationSucceed = false;
         }
     }
@@ -294,7 +294,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
             catch (Exception e)
             {
                 resultKeyFactory = null;
-                errorMessageAction?.Invoke($"DatabaseServiceGC->LoadStoreAndGetKindKeyFactory: Exception: {e.Message}");
+                errorMessageAction?.Invoke($"DatabaseServiceGC->LoadStoreAndGetKindKeyFactory: Exception: {e.Describe()}");
                 return false;
             }
         }
@@ -458,7 +458,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<bool>.Failure($"DatabaseServiceGC->ItemExistsAsync: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"DatabaseServiceGC->ItemExistsAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -498,7 +498,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceGC->GetItemAsync: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceGC->GetItemAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -548,7 +548,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<IReadOnlyList<JObject>>.Failure($"DatabaseServiceGC->GetItemsAsync: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<JObject>>.Failure($"DatabaseServiceGC->GetItemsAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -644,7 +644,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
             }
             catch (Exception e)
             {
-                return OperationResult<JObject?>.Failure($"DatabaseServiceGC->DeleteItemAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                return OperationResult<JObject?>.Failure($"DatabaseServiceGC->DeleteItemAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
             }
         }
 
@@ -777,7 +777,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>?, IReadOnlyList<JObject>, string?, long?)>.Failure(
-                $"DatabaseServiceGC->ScanTableWithFilterPaginatedAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceGC->ScanTableWithFilterPaginatedAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -810,7 +810,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>.Failure(
-                $"DatabaseServiceGC->InternalScanTableAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceGC->InternalScanTableAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1018,7 +1018,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
             }
             catch (Exception e)
             {
-                return OperationResult<JObject?>.Failure($"DatabaseServiceGC->AddElementsToArrayAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                return OperationResult<JObject?>.Failure($"DatabaseServiceGC->AddElementsToArrayAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
             }
         }
 
@@ -1133,7 +1133,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
             }
             catch (Exception e)
             {
-                return OperationResult<JObject?>.Failure($"DatabaseServiceGC->RemoveElementsFromArrayAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                return OperationResult<JObject?>.Failure($"DatabaseServiceGC->RemoveElementsFromArrayAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
             }
         }
 
@@ -1287,7 +1287,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
             }
             catch (Exception e)
             {
-                return OperationResult<double>.Failure($"DatabaseServiceGC->IncrementAttributeAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                return OperationResult<double>.Failure($"DatabaseServiceGC->IncrementAttributeAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
             }
         }
 
@@ -1329,7 +1329,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<IReadOnlyList<string>>.Failure($"DatabaseServiceGC->GetTableNamesAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<string>>.Failure($"DatabaseServiceGC->GetTableNamesAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1403,7 +1403,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"DatabaseServiceGC->DropTableAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"DatabaseServiceGC->DropTableAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1451,7 +1451,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<(IReadOnlyList<Key>, string?)>.Failure($"Failed to get entity keys: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<(IReadOnlyList<Key>, string?)>.Failure($"Failed to get entity keys: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1485,7 +1485,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
             }
             catch (Exception ex)
             {
-                return OperationResult<bool>.Failure($"Failed to delete batch: {ex.Message}", HttpStatusCode.InternalServerError);
+                return OperationResult<bool>.Failure($"Failed to delete batch: {ex.Describe()}", HttpStatusCode.InternalServerError);
             }
         }
 
@@ -1613,7 +1613,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
             }
             catch (Exception e)
             {
-                return OperationResult<JObject?>.Failure($"DatabaseServiceGC->PutOrUpdateItemAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                return OperationResult<JObject?>.Failure($"DatabaseServiceGC->PutOrUpdateItemAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
             }
         }
 
@@ -1643,7 +1643,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            errorAction?.Invoke($"Hex decode failed: {e.Message}");
+            errorAction?.Invoke($"Hex decode failed: {e.Describe()}");
             return false;
         }
     }
@@ -1659,7 +1659,7 @@ public sealed class DatabaseServiceGC : DatabaseServiceBase, IAsyncDisposable
         }
         catch (Exception e)
         {
-            errorAction?.Invoke($"Base64 decode failed: {e.Message}");
+            errorAction?.Invoke($"Base64 decode failed: {e.Describe()}");
             return false;
         }
     }

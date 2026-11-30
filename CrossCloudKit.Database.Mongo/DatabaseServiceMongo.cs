@@ -80,7 +80,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Message} \n Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Describe()} \n Trace: {e.StackTrace}");
             _bInitializationSucceed = false;
         }
     }
@@ -109,7 +109,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Message} \n Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Describe()} \n Trace: {e.StackTrace}");
             _bInitializationSucceed = false;
         }
     }
@@ -140,7 +140,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Message} \n Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Describe()} \n Trace: {e.StackTrace}");
             _bInitializationSucceed = false;
         }
     }
@@ -263,19 +263,25 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Message} \n Trace: {e.StackTrace}");
+            errorMessageAction?.Invoke($"DatabaseServiceMongoDB->Constructor: {e.Describe()} \n Trace: {e.StackTrace}");
             _bInitializationSucceed = false;
         }
     }
 
-    private Task<bool> TableExists(string tableName)
+    /// <summary>
+    /// Asynchronous on purpose: this used to be the synchronous <c>ListCollectionNames(...).Any()</c> wrapped in
+    /// <c>Task.FromResult</c>, which looked asynchronous but parked the calling thread on the driver's blocking server-selection wait
+    /// (a thread per concurrent first write to a table, inside the operation's lock).
+    /// </summary>
+    private async Task<bool> TableExistsAsync(string tableName, CancellationToken cancellationToken = default)
     {
-        if (_mongoDB == null) return Task.FromResult(false);
+        if (_mongoDB == null) return false;
 
         var filter = new BsonDocument("name", tableName);
         var options = new ListCollectionNamesOptions { Filter = filter };
 
-        return Task.FromResult(_mongoDB.ListCollectionNames(options).Any());
+        using var cursor = await _mongoDB.ListCollectionNamesAsync(options, cancellationToken).ConfigureAwait(false);
+        return await cursor.AnyAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -287,7 +293,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         {
             if (_mongoDB == null) return false;
 
-            if (!await TableExists(tableName))
+            if (!await TableExistsAsync(tableName, cancellationToken))
             {
                 await _mongoDB.CreateCollectionAsync(tableName, cancellationToken: cancellationToken);
             }
@@ -297,10 +303,8 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         {
             return true;
         }
-        catch (Exception)
-        {
-            return false;
-        }
+        // Any other failure (server unreachable, not authorized, ...) is NOT swallowed: it used to become a bare
+        // "Failed to get table" with the cause lost. Every caller catches it and reports the real exception type and message.
     }
 
     private async Task<IMongoCollection<BsonDocument>?> GetTableAsync(string tableName, CancellationToken cancellationToken = default)
@@ -361,7 +365,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"DatabaseServiceMongoDB->ItemExistsAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"DatabaseServiceMongoDB->ItemExistsAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -399,7 +403,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->GetItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->GetItemAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -454,7 +458,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception e)
         {
-            return OperationResult<IReadOnlyList<JObject>>.Failure($"DatabaseServiceMongoDB->GetItemsAsync: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<JObject>>.Failure($"DatabaseServiceMongoDB->GetItemsAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -532,7 +536,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->DeleteItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->DeleteItemAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -640,7 +644,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->AddElementsToArrayAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->AddElementsToArrayAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -886,7 +890,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->RemoveElementsFromArrayAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->RemoveElementsFromArrayAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -964,7 +968,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<double>.Failure($"DatabaseServiceMongoDB->IncrementAttributeAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<double>.Failure($"DatabaseServiceMongoDB->IncrementAttributeAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1001,7 +1005,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>
-                .Failure($"DatabaseServiceMongoDB->ScanTableAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                .Failure($"DatabaseServiceMongoDB->ScanTableAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1065,7 +1069,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>?, IReadOnlyList<JObject>, string?, long?)>.Failure(
-                $"DatabaseServiceMongoDB->ScanTablePaginatedAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceMongoDB->ScanTablePaginatedAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1103,7 +1107,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>.Failure(
-                $"DatabaseServiceMongoDB->ScanTableWithFilterAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceMongoDB->ScanTableWithFilterAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1169,7 +1173,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         catch (Exception e)
         {
             return OperationResult<(IReadOnlyList<string>?, IReadOnlyList<JObject>, string?, long?)>.Failure(
-                $"DatabaseServiceMongoDB->ScanTableWithFilterPaginatedAsync: {e.Message}", HttpStatusCode.InternalServerError);
+                $"DatabaseServiceMongoDB->ScanTableWithFilterPaginatedAsync: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1197,7 +1201,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<IReadOnlyList<string>>.Failure($"DatabaseServiceMongoDB->GetTableNamesAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<string>>.Failure($"DatabaseServiceMongoDB->GetTableNamesAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1212,7 +1216,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
             }
 
             // Check if collection exists before attempting to drop it
-            if (!await TableExists(tableName))
+            if (!await TableExistsAsync(tableName, cancellationToken))
             {
                 // Collection doesn't exist, consider this a successful deletion
                 return OperationResult<bool>.Success(true);
@@ -1242,7 +1246,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<bool>.Failure($"DatabaseServiceMongoDB->DropTableAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<bool>.Failure($"DatabaseServiceMongoDB->DropTableAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1341,7 +1345,7 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (Exception ex)
         {
-            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->PutOrUpdateItemAsync: {ex.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<JObject?>.Failure($"DatabaseServiceMongoDB->PutOrUpdateItemAsync: {ex.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 
@@ -1364,11 +1368,11 @@ public sealed class DatabaseServiceMongo : DatabaseServiceBase, IDisposable
         }
         catch (JsonReaderException e)
         {
-            return OperationResult<IReadOnlyList<JObject>>.Failure($"JSON parsing error: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<JObject>>.Failure($"JSON parsing error: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
         catch (Exception e)
         {
-            return OperationResult<IReadOnlyList<JObject>>.Failure($"Processing error: {e.Message}", HttpStatusCode.InternalServerError);
+            return OperationResult<IReadOnlyList<JObject>>.Failure($"Processing error: {e.Describe()}", HttpStatusCode.InternalServerError);
         }
     }
 

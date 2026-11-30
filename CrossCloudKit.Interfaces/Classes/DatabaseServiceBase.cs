@@ -622,6 +622,8 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
         Action<Exception>? onError,
         CancellationToken cancellationToken)
     {
+        // ConfigureAwait(false): DatabaseServiceBackup's constructor blocks on this method (GetAwaiter().GetResult()); capturing a
+        // single-threaded SynchronizationContext would post the continuation to the thread that is blocked waiting for it.
         return await pubsubService.SubscribeAsync(BackupCheckTopicName, (_, message) =>
         {
             if (cancellationToken.IsCancellationRequested) return Task.CompletedTask;
@@ -640,7 +642,7 @@ public abstract class DatabaseServiceBase(IMemoryService memoryService, string? 
                 }
             }
             return Task.CompletedTask;
-        }, onError, cancellationToken);
+        }, onError, cancellationToken).ConfigureAwait(false);
     }
 
     private const string BackupCheckTopicName = "CrossCloudKit.Interfaces.Classes.DatabaseServiceBase:BackupCheck";

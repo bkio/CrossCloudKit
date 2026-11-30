@@ -207,7 +207,7 @@ public class FileServiceFileProvider(
             topicName,
             pathPrefix,
             [Enums.FileNotificationEventType.Uploaded, Enums.FileNotificationEventType.Deleted],
-            pubSubService.NotNull());
+            pubSubService.NotNull()).ConfigureAwait(false);
         if (!notificationResult.IsSuccessful)
         {
             errorMessageAction?.Invoke(new Exception($"Failed to create notification for path {pathPrefix}. Error: {notificationResult.ErrorMessage}"));
@@ -220,7 +220,7 @@ public class FileServiceFileProvider(
                 changeToken.NotifyChange();
                 return Task.CompletedTask;
             },
-            errorMessageAction);
+            errorMessageAction).ConfigureAwait(false);
         if (subscribeResult.IsSuccessful) return true;
 
         errorMessageAction?.Invoke(new Exception($"Failed to subscribe to notification for path {pathPrefix}. Error: {subscribeResult.ErrorMessage}"));

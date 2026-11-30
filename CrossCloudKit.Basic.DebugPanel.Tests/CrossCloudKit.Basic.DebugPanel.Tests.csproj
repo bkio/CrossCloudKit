@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CrossCloudKit.Basic.DebugPanel\CrossCloudKit.Basic.DebugPanel.csproj" />
+    <ProjectReference Include="..\CrossCloudKit.Memory.Tests.Common\CrossCloudKit.Memory.Tests.Common.csproj" />
     <ProjectReference Include="..\CrossCloudKit.Memory.Basic\CrossCloudKit.Memory.Basic.csproj" />
     <ProjectReference Include="..\CrossCloudKit.Database.Basic\CrossCloudKit.Database.Basic.csproj" />
     <ProjectReference Include="..\CrossCloudKit.File.Basic\CrossCloudKit.File.Basic.csproj" />

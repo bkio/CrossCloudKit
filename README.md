@@ -1,18 +1,18 @@
 # CrossCloudKit
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![.NET 8](https://img.shields.io/badge/.NET-8-blue.svg)](https://dotnet.microsoft.com/download)
-![Tests](https://img.shields.io/badge/Tests-2349%2F2349%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-14%2F2406%20failing-red)
 
 CrossCloudKit is a comprehensive .NET library that provides unified interfaces and implementations for working with multiple cloud services. It enables developers to write cloud-agnostic code that can seamlessly work across AWS, Google Cloud, MongoDB, Redis, and S3-compatible storage providers with consistent APIs and behavior.
 ## Test Results
 
-**Last Updated:** 2026-11-30 07:59:48 UTC
+**Last Updated:** 2026-11-30 22:51:37 UTC
 
 | Metric | Count |
 |--------|-------|
-| ✅ **Tests Passed** | **2349** |
-| ❌ **Tests Failed** | **0** |
-| 📊 **Total Tests** | **2349** |
+| ✅ **Tests Passed** | **2392** |
+| ❌ **Tests Failed** | **14** |
+| 📊 **Total Tests** | **2406** |
 
 ## Features
 

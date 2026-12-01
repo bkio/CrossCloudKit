@@ -3,8 +3,9 @@
 Package versions are assigned by CI on every push to `main` as `yyyy.MM.dd.<run number>` (see `.github/workflows/tests.yml`).
 Entries below are listed under the next version. The latest published version is `2026.11.30.80`. Run 81 (the first commit of the
 hang fix) published nothing: 14 of its new shared database tests failed on the real DynamoDB and the remote MongoDB (attribute order, fixed 30 s limit; both
-test problems, fixed in the tests), and the workflow publishes only when 10 or fewer tests fail. The next publishing run is therefore `<push date>.82` or later
-(the "Generate version number" step of the run prints the exact number). **Every** `CrossCloudKit.*` package is packed and published at that one version, and the
+test problems, fixed in the tests), and the workflow publishes only when 10 or fewer tests fail. Run 82 had one failing test (a Mongo timing test, see below) and
+packed all 26 packages, but its new pack guard looked for file names with the un-normalized version and stopped the release (fixed). The next publishing run is
+therefore `<push date>.83` or later (the "Generate version number" step of the run prints the exact number). **Every** `CrossCloudKit.*` package is packed and published at that one version, and the
 workflow now refuses to publish a partial set (see "CI" below).
 
 ## Unreleased
@@ -54,6 +55,10 @@ workflow now refuses to publish a partial set (see "CI" below).
 ### CI
 - The pack step now fails (before anything is published) unless **every** shippable `CrossCloudKit.*` project is in the package list and exactly one
   package per project was produced, so a release can no longer silently miss packages (2026.11.29.79 / .80 incidents: `Memory.Basic`, `Utilities.Common`).
+  NuGet writes the *normalized* version into the file names (`2026.12.01.82` becomes `...2026.12.1.82.nupkg`), and the guard searches for that form.
+- Known flaky test, not understood: `RfNewEntityUpserts_FreshTables_16Writers` on the remote shared MongoDB of the CI (twice 0 of 16 writers done at the limit while the
+  sequential run took 16.6 s; the 32-writer and 4-thread variants pass). It never fails locally (24 of 24 direct runs, 24 of 24 through a latency proxy with two
+  concurrent processes; the profiler shows the minimum number of `createCollection` commands). It cannot block a release on its own (the gate is more than 10 failures).
 
 ### Documented
 - **`FileServiceBasic` root directory.** The constructor already takes `basePath` (since it was introduced); everything (buckets, `.metadata`,

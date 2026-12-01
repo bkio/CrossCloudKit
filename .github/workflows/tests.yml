@@ -341,9 +341,12 @@ jobs:
           # ── Guard 2: all packages, or nothing is published ───────────────────
           # A failed pack above only printed a warning; publishing the rest would release a partial set at this version
           # (Memory.Basic / Utilities.Common were missing from a release this way).
-          packed_files=$(find ./nupkgs -maxdepth 1 -name "*.$PACKAGE_VERSION.nupkg" | wc -l)
+          # NuGet writes the NORMALIZED version into the file name: leading zeros of every segment are dropped
+          # (2026.12.01.82 -> CrossCloudKit.X.2026.12.1.82.nupkg), so the file name is searched with the normalized version.
+          NORMALIZED_VERSION=$(echo "$PACKAGE_VERSION" | sed -E 's/(^|\.)0+([0-9])/\1\2/g')
+          packed_files=$(find ./nupkgs -maxdepth 1 -name "*.$NORMALIZED_VERSION.nupkg" | wc -l)
           if [ "$packed_files" -ne "${#projects_to_pack[@]}" ] || [ "$pack_count" -ne "${#projects_to_pack[@]}" ]; then
-            echo "::error::Expected ${#projects_to_pack[@]} packages at version $PACKAGE_VERSION, found $packed_files .nupkg files ($pack_count packed OK). Not publishing a partial release."
+            echo "::error::Expected ${#projects_to_pack[@]} packages at version $PACKAGE_VERSION ($NORMALIZED_VERSION in file names), found $packed_files .nupkg files ($pack_count packed OK). Not publishing a partial release."
             exit 1
           fi
 

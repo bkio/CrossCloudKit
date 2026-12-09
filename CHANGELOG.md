@@ -1,14 +1,25 @@
 # Changelog
 
 Package versions are assigned by CI on every push to `main` as `yyyy.MM.dd.<run number>` (see `.github/workflows/tests.yml`).
-Entries below are listed under the next version. The latest published version is `2026.11.30.80`. Run 81 (the first commit of the
-hang fix) published nothing: 14 of its new shared database tests failed on the real DynamoDB and the remote MongoDB (attribute order, fixed 30 s limit; both
-test problems, fixed in the tests), and the workflow publishes only when 10 or fewer tests fail. Run 82 had one failing test (a Mongo timing test, see below) and
-packed all 26 packages, but its new pack guard looked for file names with the un-normalized version and stopped the release (fixed). The next publishing run is
-therefore `<push date>.83` or later (the "Generate version number" step of the run prints the exact number). **Every** `CrossCloudKit.*` package is packed and published at that one version, and the
-workflow now refuses to publish a partial set (see "CI" below).
+Changes not yet published are listed under "Unreleased" (the "Generate version number" step of the publishing run prints the exact
+number). **Every** `CrossCloudKit.*` package is packed and published at that one version, and the workflow refuses to publish a partial set.
 
 ## Unreleased
+
+### Fixed
+- **`DatabaseServiceBasic`: paginated scans repeated some items and missed others** once a table had more than one page
+  (`ScanTablePaginatedAsync` and `ScanTableWithFilterPaginatedAsync`; a regression in `2026.12.1.83`). The scan collected items in a
+  `ConcurrentBag`, whose order depended on the threads the file reads resumed on, while the page token is an offset into a fresh scan.
+  Scans now return items in the ordinal order of their file names, the same on every call. An offset token still shifts if items are
+  added or removed between two pages. Other providers are unchanged.
+  Test: `PagedScanTests.Pages_of_a_scan_list_every_item_exactly_once`.
+
+## 2026.12.1.83
+
+Run 81 (the first commit of the hang fix) published nothing: 14 of its new shared database tests failed on the real DynamoDB and the
+remote MongoDB (attribute order, fixed 30 s limit; both test problems, fixed in the tests), and the workflow publishes only when 10 or
+fewer tests fail. Run 82 had one failing test (a Mongo timing test, see below) and packed all 26 packages, but its new pack guard
+looked for file names with the un-normalized version and stopped the release (fixed). Run 83 published.
 
 ### Added
 - **Credentials without long-lived keys** (items for CloudShell / SSO / IAM roles / ECS task roles):

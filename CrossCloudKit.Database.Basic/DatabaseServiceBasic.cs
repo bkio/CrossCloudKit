@@ -6,7 +6,6 @@
 // Instead, call CoreAsync methods when needed.
 //
 
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -930,8 +929,11 @@ public sealed class DatabaseServiceBasic : DatabaseServiceBase, IDisposable
                 return OperationResult<(IReadOnlyList<string>, IReadOnlyList<JObject>)>.Success(([], []));
             }
 
+            // The page tokens of the paginated scans are offsets into this list, so its order must be the same on every call. The loop below
+            // is sequential, so a List keeps the order in which the files are read, and the sorted file names fix that order.
             var files = Directory.GetFiles(tablePath, "*.json");
-            var results = new ConcurrentBag<JObject>();
+            Array.Sort(files, StringComparer.Ordinal);
+            var results = new List<JObject>();
             var keyNamesFromFiles = new HashSet<string>();
 
             foreach (var filePath in files)
